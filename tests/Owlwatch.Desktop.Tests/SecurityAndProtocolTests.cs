@@ -35,6 +35,12 @@ public sealed class SecurityAndProtocolTests
     }
 
     [Fact]
+    public void LanStreamServer_Enforces_MaxFiveConcurrentViewers()
+    {
+        Assert.Equal(5, LanStreamServer.MaxConcurrentViewers);
+    }
+
+    [Fact]
     public void PinValidator_Enforces_FourToSixDigits_And_ConstantTimeMatch()
     {
         Assert.True(PinValidator.IsValidFormat("1234"));

@@ -1,4 +1,4 @@
-/* Owlwatch Windows Desktop (.exe) v1.7.0 — 100% Offline, Zero CDN */
+/* Owlwatch Windows Desktop (.exe) v1.7.1 — 100% Offline, Zero CDN */
 [hidden] {
   display: none !important;
 }
@@ -1372,7 +1372,7 @@ select:focus-visible,
   }
 }
 
-/* v1.7.0 Modal-Based Bluetooth UI */
+/* v1.7.1 Modal-Based Bluetooth UI */
 .bt-viewer-shell {
   display: flex;
   flex-direction: column;
@@ -1490,7 +1490,7 @@ select:focus-visible,
   gap: 8px;
 }
 
-/* v1.7.0 AI / GPU Image Enhancement Controls & HUD */
+/* v1.7.1 AI / GPU Image Enhancement Controls & HUD */
 .hud-ai {
   color: #c4b5fd;
   background: rgba(139, 92, 246, 0.2);

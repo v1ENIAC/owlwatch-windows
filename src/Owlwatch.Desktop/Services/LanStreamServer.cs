@@ -9,11 +9,16 @@ namespace Owlwatch.Desktop.Services;
 
 /// <summary>
 /// Kapalı Devre / LAN yayını için PIN korumalı yerel HTTP sunucusu (`/stream` MJPEG, `/frame` son JPEG, `/command`).
+/// Aynı anda en fazla <see cref="MaxConcurrentViewers"/> izleyici kabul eder.
 /// </summary>
 public sealed class LanStreamServer : IDisposable
 {
+    public const int MaxConcurrentViewers = 5;
+    private const long ViewerStaleMs = 15_000;
+
     private readonly object _frameLock = new();
-    private readonly ConcurrentDictionary<string, long> _viewers = new();
+    private readonly object _viewerLock = new();
+    private readonly ConcurrentDictionary<string, long> _viewers = new(StringComparer.Ordinal);
     private readonly List<TaskCompletionSource<bool>> _waiters = new();
 
     private HttpListener? _listener;
@@ -37,7 +42,10 @@ public sealed class LanStreamServer : IDisposable
         ListeningPort = port;
         _seq = 0;
         _latestJpeg = null;
-        _viewers.Clear();
+        lock (_viewerLock)
+        {
+            _viewers.Clear();
+        }
 
         var listener = new HttpListener();
         listener.Prefixes.Add($"http://+:{port}/");
@@ -105,7 +113,10 @@ public sealed class LanStreamServer : IDisposable
             _waiters.Clear();
         }
 
-        _viewers.Clear();
+        lock (_viewerLock)
+        {
+            _viewers.Clear();
+        }
         NotifyViewers();
     }
 
@@ -135,7 +146,11 @@ public sealed class LanStreamServer : IDisposable
 
     private async Task HandleRequestAsync(HttpListenerContext ctx, CancellationToken ct)
     {
-        string viewerKey = ctx.Request.RemoteEndPoint?.Address.ToString() ?? "unknown";
+        string? headerViewerId = ctx.Request.Headers["X-Owl-Viewer-Id"]?.Trim();
+        string viewerKey = !string.IsNullOrWhiteSpace(headerViewerId)
+            ? headerViewerId
+            : (ctx.Request.RemoteEndPoint?.Address.ToString() ?? "unknown");
+
         try
         {
             string? providedPin = ctx.Request.Headers["X-Owl-Pin"] ?? ctx.Request.QueryString["pin"];
@@ -152,19 +167,26 @@ public sealed class LanStreamServer : IDisposable
             string path = ctx.Request.Url?.AbsolutePath ?? "/";
             if (path.Equals("/frame", StringComparison.OrdinalIgnoreCase))
             {
-                TrackViewer(viewerKey);
+                if (!TryTrackViewer(viewerKey))
+                {
+                    await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
+                    return;
+                }
                 await HandleFrameRequestAsync(ctx, ct).ConfigureAwait(false);
             }
             else if (path.Equals("/stream", StringComparison.OrdinalIgnoreCase))
             {
-                TrackViewer(viewerKey);
+                if (!TryTrackViewer(viewerKey))
+                {
+                    await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
+                    return;
+                }
                 await HandleMjpegStreamAsync(ctx, viewerKey, ct).ConfigureAwait(false);
             }
             else if (path.Equals("/command", StringComparison.OrdinalIgnoreCase) &&
                      ctx.Request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
             {
-                TrackViewer(viewerKey);
-                await HandleCommandRequestAsync(ctx, ct).ConfigureAwait(false);
+                await HandleCommandRequestAsync(ctx, viewerKey, ct).ConfigureAwait(false);
             }
             else
             {
@@ -176,6 +198,16 @@ public sealed class LanStreamServer : IDisposable
         {
             try { ctx.Response.Abort(); } catch { }
         }
+    }
+
+    private static async Task SendTooManyViewersAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        ctx.Response.StatusCode = 429;
+        byte[] payload = Encoding.UTF8.GetBytes($"{{\"error\":\"max_viewers_reached\",\"maxViewers\":{MaxConcurrentViewers}}}");
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        ctx.Response.ContentLength64 = payload.Length;
+        await ctx.Response.OutputStream.WriteAsync(payload, ct).ConfigureAwait(false);
+        ctx.Response.Close();
     }
 
     private async Task HandleFrameRequestAsync(HttpListenerContext ctx, CancellationToken ct)
@@ -233,7 +265,7 @@ public sealed class LanStreamServer : IDisposable
                 }
 
                 lastSentSeq = seq;
-                TrackViewer(viewerKey);
+                TryTrackViewer(viewerKey);
                 byte[] header = Encoding.ASCII.GetBytes(
                     $"--{boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: {frame.Length}\r\n\r\n");
                 await ctx.Response.OutputStream.WriteAsync(header, ct).ConfigureAwait(false);
@@ -244,13 +276,12 @@ public sealed class LanStreamServer : IDisposable
         }
         finally
         {
-            _viewers.TryRemove(viewerKey, out _);
-            NotifyViewers();
+            RemoveViewer(viewerKey);
             try { ctx.Response.Close(); } catch { }
         }
     }
 
-    private async Task HandleCommandRequestAsync(HttpListenerContext ctx, CancellationToken ct)
+    private async Task HandleCommandRequestAsync(HttpListenerContext ctx, string viewerKey, CancellationToken ct)
     {
         using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
         string body = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
@@ -270,11 +301,21 @@ public sealed class LanStreamServer : IDisposable
             return;
         }
 
-        string cmdType = typeProp.GetString() ?? "";
+        string cmdType = (typeProp.GetString() ?? "").Trim().ToLowerInvariant();
         if (cmdType is not ("flash" or "disconnect" or "quality"))
         {
             ctx.Response.StatusCode = 400;
             ctx.Response.Close();
+            return;
+        }
+
+        if (cmdType == "disconnect")
+        {
+            RemoveViewer(viewerKey);
+        }
+        else if (!TryTrackViewer(viewerKey))
+        {
+            await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
             return;
         }
 
@@ -321,22 +362,55 @@ public sealed class LanStreamServer : IDisposable
         }
     }
 
-    private void TrackViewer(string viewerKey)
+    private bool TryTrackViewer(string viewerKey)
     {
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        bool added = !_viewers.ContainsKey(viewerKey);
-        _viewers[viewerKey] = now;
-
-        foreach (var kv in _viewers)
+        bool changed = false;
+        lock (_viewerLock)
         {
-            if (now - kv.Value > 15_000)
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var kv in _viewers)
             {
-                _viewers.TryRemove(kv.Key, out _);
-                added = true;
+                if (now - kv.Value > ViewerStaleMs)
+                {
+                    if (_viewers.TryRemove(kv.Key, out _))
+                    {
+                        changed = true;
+                    }
+                }
             }
+
+            if (!_viewers.ContainsKey(viewerKey))
+            {
+                if (_viewers.Count >= MaxConcurrentViewers)
+                {
+                    if (changed)
+                    {
+                        NotifyViewers();
+                    }
+                    return false;
+                }
+                changed = true;
+            }
+
+            _viewers[viewerKey] = now;
         }
 
-        if (added)
+        if (changed)
+        {
+            NotifyViewers();
+        }
+        return true;
+    }
+
+    private void RemoveViewer(string viewerKey)
+    {
+        bool removed;
+        lock (_viewerLock)
+        {
+            removed = _viewers.TryRemove(viewerKey, out _);
+        }
+
+        if (removed)
         {
             NotifyViewers();
         }

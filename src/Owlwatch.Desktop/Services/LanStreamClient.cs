@@ -27,6 +27,7 @@ public sealed class LanStreamClient : IDisposable
     private CancellationTokenSource? _cts;
     private string? _baseUrl;
     private string? _pin;
+    private string? _viewerId;
 
     public event Action<ViewerFrameEvent>? FrameReceived;
     public event Action<string>? ErrorOccurred;
@@ -45,42 +46,80 @@ public sealed class LanStreamClient : IDisposable
 
     public void Connect(string ipOrHostPort, int defaultPort, string pin)
     {
-        Disconnect();
+        Disconnect(sendDisconnectCommand: true);
         string validPin = PinValidator.RequireValidPin(pin);
         string endpoint = NormalizeEndpoint(ipOrHostPort, defaultPort);
+        string viewerId = Guid.NewGuid().ToString("N");
 
         _baseUrl = $"http://{endpoint}";
         _pin = validPin;
+        _viewerId = viewerId;
         _cts = new CancellationTokenSource();
         CancellationToken ct = _cts.Token;
 
-        _ = Task.Run(() => PollLoopAsync(_baseUrl, validPin, ct), ct);
+        _ = Task.Run(() => PollLoopAsync(_baseUrl, validPin, viewerId, ct), ct);
     }
 
     public async Task SendCommandAsync(object commandPayload, CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(_baseUrl) || string.IsNullOrEmpty(_pin))
+        string? baseUrl = _baseUrl;
+        string? pin = _pin;
+        string? viewerId = _viewerId;
+
+        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(pin))
         {
             throw new InvalidOperationException("Aktif LAN izleme bağlantısı yok.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/command");
-        req.Headers.TryAddWithoutValidation("X-Owl-Pin", _pin);
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/command");
+        req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
+        if (!string.IsNullOrEmpty(viewerId))
+        {
+            req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
+        }
         req.Content = new StringContent(JsonSerializer.Serialize(commandPayload), Encoding.UTF8, "application/json");
         using HttpResponseMessage resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
     }
 
-    public void Disconnect()
+    public void Disconnect(bool sendDisconnectCommand = true)
     {
+        string? prevUrl = _baseUrl;
+        string? prevPin = _pin;
+        string? prevViewerId = _viewerId;
+
         try { _cts?.Cancel(); } catch { }
         _cts?.Dispose();
         _cts = null;
         _baseUrl = null;
         _pin = null;
+        _viewerId = null;
+
+        if (sendDisconnectCommand && !string.IsNullOrEmpty(prevUrl) && !string.IsNullOrEmpty(prevPin))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var quickCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{prevUrl}/command");
+                    req.Headers.TryAddWithoutValidation("X-Owl-Pin", prevPin);
+                    if (!string.IsNullOrEmpty(prevViewerId))
+                    {
+                        req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", prevViewerId);
+                    }
+                    req.Content = new StringContent("{\"type\":\"disconnect\"}", Encoding.UTF8, "application/json");
+                    using HttpResponseMessage _ = await _http.SendAsync(req, quickCts.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort disconnect notification; ignore network errors on teardown.
+                }
+            });
+        }
     }
 
-    private async Task PollLoopAsync(string baseUrl, string pin, CancellationToken ct)
+    private async Task PollLoopAsync(string baseUrl, string pin, string viewerId, CancellationToken ct)
     {
         long afterSeq = 0;
         var frameTimes = new Queue<long>();
@@ -91,12 +130,20 @@ public sealed class LanStreamClient : IDisposable
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/frame?afterSeq={afterSeq}&wait=1");
                 req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
+                req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
 
                 using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     ErrorOccurred?.Invoke("PIN kodu hatalı veya reddedildi.");
-                    Disconnect();
+                    Disconnect(sendDisconnectCommand: false);
+                    return;
+                }
+
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    ErrorOccurred?.Invoke("Maksimum 5 izleyici sınırına ulaşıldı.");
+                    Disconnect(sendDisconnectCommand: false);
                     return;
                 }
 
@@ -222,7 +269,7 @@ public sealed class LanStreamClient : IDisposable
 
     public void Dispose()
     {
-        Disconnect();
+        Disconnect(sendDisconnectCommand: true);
         _http.Dispose();
     }
 }

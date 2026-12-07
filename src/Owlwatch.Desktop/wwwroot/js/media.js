@@ -18,7 +18,7 @@
 
     try {
       var list = await navigator.mediaDevices.enumerateDevices();
-      list.forEach(function (dev, idx) {
+      list.forEach(function (dev) {
         var item = {
           deviceId: dev.deviceId || "",
           label: dev.label || ""
@@ -156,14 +156,15 @@
 
   /**
    * Half-Duplex Audio Controller:
+   * - Headphone listening starts OFF (audioEnabled = false) by default on every stream open.
    * - Turning Mic ON automatically mutes Headphone listening (audio = false) and saves prior state.
    * - Turning Mic OFF restores the previous Headphone state.
    * - Turning Headphone ON while Mic is ON automatically disables Mic.
    */
   function createHalfDuplexAudio(onChange) {
-    var audioEnabled = true;
+    var audioEnabled = false;
     var micEnabled = false;
-    var prevAudioBeforeMic = true;
+    var prevAudioBeforeMic = false;
 
     function notify() {
       if (typeof onChange === "function") {
@@ -198,9 +199,9 @@
         return { audioEnabled: audioEnabled, micEnabled: micEnabled };
       },
       reset: function () {
-        audioEnabled = true;
+        audioEnabled = false;
         micEnabled = false;
-        prevAudioBeforeMic = true;
+        prevAudioBeforeMic = false;
         notify();
       }
     };
