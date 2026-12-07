@@ -20,7 +20,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.5.0";
+    public const string AppVersion = "1.6.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -32,6 +32,7 @@ public sealed class WebBridgeRouter : IDisposable
     private readonly IWindowBridgeHost _host;
     private readonly SettingsService _settingsService;
     private readonly BluetoothInteropService _bluetoothService;
+    private readonly BluetoothRfcommTransport _btTransport;
     private readonly LanDiscoveryService _lanDiscoveryService;
     private readonly LanStreamServer _lanStreamServer;
     private readonly LanStreamClient _lanStreamClient;
@@ -50,11 +51,13 @@ public sealed class WebBridgeRouter : IDisposable
         LanStreamServer lanStreamServer,
         LanStreamClient lanStreamClient,
         TieneDiagaRelayService relayService,
-        GitHubOtaService otaService)
+        GitHubOtaService otaService,
+        BluetoothRfcommTransport? btTransport = null)
     {
         _host = host;
         _settingsService = settingsService;
         _bluetoothService = bluetoothService;
+        _btTransport = btTransport ?? new BluetoothRfcommTransport();
         _lanDiscoveryService = lanDiscoveryService;
         _lanStreamServer = lanStreamServer;
         _lanStreamClient = lanStreamClient;
@@ -66,21 +69,33 @@ public sealed class WebBridgeRouter : IDisposable
             PushEvent("broadcast.viewersChanged", new { count, viewers });
         _lanStreamServer.CommandReceived += (cmdType, rawPayload) =>
             PushEvent("broadcast.command", new { type = cmdType, payload = rawPayload });
-        _lanStreamClient.FrameReceived += frame =>
-            PushEvent("viewer.frame", new
-            {
-                dataUrl = frame.DataUrl,
-                jpegBase64 = frame.DataUrl,
-                seq = frame.Seq,
-                battery = frame.Battery,
-                charging = frame.Charging,
-                tempC = frame.TempC,
-                flashOn = frame.FlashOn,
-                mode = frame.Mode,
-                fps = frame.Fps
-            });
+        _lanStreamClient.FrameReceived += frame => PushViewerFrame(frame);
         _lanStreamClient.ErrorOccurred += msg =>
             PushEvent("app.toast", new { level = "error", message = msg });
+
+        _btTransport.FrameReceived += frame => PushViewerFrame(frame);
+        _btTransport.CommandReceived += (cmdType, rawPayload) =>
+            PushEvent("broadcast.command", new { type = cmdType, payload = rawPayload });
+        _btTransport.ViewersChanged += (count, viewers) =>
+            PushEvent("broadcast.viewersChanged", new { count, viewers });
+        _btTransport.ErrorOccurred += msg =>
+            PushEvent("app.toast", new { level = "error", message = msg });
+    }
+
+    private void PushViewerFrame(ViewerFrameEvent frame)
+    {
+        PushEvent("viewer.frame", new
+        {
+            dataUrl = frame.DataUrl,
+            jpegBase64 = frame.DataUrl,
+            seq = frame.Seq,
+            battery = frame.Battery,
+            charging = frame.Charging,
+            tempC = frame.TempC,
+            flashOn = frame.FlashOn,
+            mode = frame.Mode,
+            fps = frame.Fps
+        });
     }
 
     public void StopActiveBroadcastFromTray()
@@ -279,6 +294,16 @@ public sealed class WebBridgeRouter : IDisposable
             case "bt.listPaired":
                 return await Task.Run(() => _bluetoothService.ListPairedDevices()).ConfigureAwait(false);
 
+            case "bt.scanNearby":
+                return await _bluetoothService.ScanNearbyDevicesAsync().ConfigureAwait(false);
+
+            case "bt.pairDevice":
+            {
+                string address = ReadFirstString(payload, ["address", "btAddress", "macAddress"]);
+                BluetoothPairResult res = await _bluetoothService.PairDeviceAsync(address).ConfigureAwait(false);
+                return new { initiated = res.Initiated, openedSettings = res.OpenedSettings, message = res.Message };
+            }
+
             case "bt.openPairingSettings":
             {
                 Process.Start(new ProcessStartInfo("ms-settings:bluetooth")
@@ -331,6 +356,7 @@ public sealed class WebBridgeRouter : IDisposable
 
             case "viewer.disconnect":
                 _lanStreamClient.Disconnect();
+                _btTransport.DisconnectViewer();
                 return new { connected = false };
 
             case "viewer.command":
@@ -425,6 +451,18 @@ public sealed class WebBridgeRouter : IDisposable
         StopBroadcastInternal();
         _activeBroadcastMode = mode;
 
+        if (mode == "bluetooth")
+        {
+            _btTransport.StartServer();
+            _isBroadcasting = true;
+            return new
+            {
+                broadcasting = true,
+                mode = "bluetooth",
+                endpoint = "Bluetooth RFCOMM"
+            };
+        }
+
         if (mode is "local" or "lan")
         {
             string validPin = PinValidator.RequireValidPin(pin);
@@ -500,6 +538,12 @@ public sealed class WebBridgeRouter : IDisposable
         bool flashOn = ReadBool(payload, "flashOn", false);
         string quality = ReadString(payload, "mode", "hd");
 
+        if (_activeBroadcastMode == "bluetooth")
+        {
+            _btTransport.PublishFrame(jpegBytes, battery: 100, charging: true, tempC: null, flashOn: flashOn, mode: quality);
+            return new { accepted = true };
+        }
+
         if (_lanStreamServer.IsRunning)
         {
             _lanStreamServer.PublishFrame(jpegBytes, flashOn, quality);
@@ -568,6 +612,12 @@ public sealed class WebBridgeRouter : IDisposable
                 throw new ArgumentException("Bluetooth bağlantısı için bir cihaz seçmelisiniz.");
             }
 
+            _lanStreamClient.Disconnect();
+            if (!string.IsNullOrWhiteSpace(btAddress))
+            {
+                _btTransport.Connect(btAddress);
+            }
+
             return new
             {
                 connected = true,
@@ -577,6 +627,7 @@ public sealed class WebBridgeRouter : IDisposable
             };
         }
 
+        _btTransport.DisconnectViewer();
         string endpoint = ReadFirstString(payload, ["endpoint", "ipPort", "host"]);
         string pin = ReadString(payload, "pin");
         int defaultPort = _settingsService.Get().LanPort;
@@ -600,7 +651,15 @@ public sealed class WebBridgeRouter : IDisposable
             _ => new { type = "disconnect" }
         };
 
-        await _lanStreamClient.SendCommandAsync(cmdObj).ConfigureAwait(false);
+        if (_btTransport.IsViewerConnected)
+        {
+            await _btTransport.SendCommandAsync(cmdObj).ConfigureAwait(false);
+        }
+        else
+        {
+            await _lanStreamClient.SendCommandAsync(cmdObj).ConfigureAwait(false);
+        }
+
         return new { sent = true };
     }
 
@@ -610,6 +669,7 @@ public sealed class WebBridgeRouter : IDisposable
         _activeBroadcastMode = "";
         _lanDiscoveryService.StopAdvertising();
         _lanStreamServer.Stop();
+        _btTransport.StopServer();
     }
 
     private void SendResponse(string requestId, bool ok, object? data, string? error)
@@ -703,6 +763,7 @@ public sealed class WebBridgeRouter : IDisposable
         _lanStreamClient.Dispose();
         _lanStreamServer.Dispose();
         _lanDiscoveryService.Dispose();
+        _btTransport.Dispose();
         _relayService.Dispose();
         _otaService.Dispose();
         _relayPushGate.Dispose();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Owlwatch — Windows Masaüstü v1.5.0</title>
+  <title>Owlwatch — Windows Masaüstü v1.6.0</title>
   <link rel="stylesheet" href="css/owlwatch.css">
   <script src="js/bridge.js" defer></script>
   <script src="js/media.js" defer></script>
@@ -118,7 +118,7 @@
         </div>
 
         <footer class="version-footer">
-          <span>Owlwatch.exe v1.5.0 (x64) • ProjectTieneDiaga</span>
+          <span>Owlwatch.exe v1.6.0 (x64) • ProjectTieneDiaga</span>
         </footer>
       </section>
 
@@ -214,22 +214,29 @@
 
             <!-- Mode Panel 3: Bluetooth Modu -->
             <div class="mode-pane" id="b-pane-bluetooth" hidden>
-              <div class="subhead-row">
-                <span class="field-title">Eşleştirilmiş Windows Bluetooth Cihazları</span>
-                <div class="header-btn-group">
-                  <button type="button" class="btn btn-primary btn-xs btn-plus" id="btn-bt-pair-b" title="Yeni Cihaz Eşleştir" aria-label="Yeni Cihaz Eşleştir">+</button>
-                  <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-b">Yenile</button>
-                </div>
+              <div class="bt-action-bar">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-b-open-bt-paired">Eşli / Bağlı Cihazlar</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-b-open-bt-new">+ Yeni Cihaz Bağla</button>
               </div>
-              <div class="peer-list" id="broadcast-bt-list">
-                <div class="peer-empty">Bluetooth cihazları yükleniyor…</div>
+
+              <div class="endpoint-box">
+                <div>
+                  <span class="endpoint-label">Hedef Bluetooth Cihazı</span>
+                  <strong class="endpoint-value" id="broadcast-bt-target">Tüm eşli cihazlara açık</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-b-bt-clear" hidden>Tümü</button>
+              </div>
+
+              <div class="bt-profile-row">
+                <span class="field-title">Bluetooth Kalite Profili</span>
+                <span class="pill-info">SD 5 FPS / HD 3 FPS</span>
               </div>
             </div>
 
             <div class="setup-actions">
               <button type="button" class="btn btn-primary btn-lg btn-block" id="btn-start-broadcast">
                 <span class="pulse-dot pulse-red"></span>
-                <span>Yayını Başlat</span>
+                <span id="btn-start-broadcast-label">Yayını Başlat (Siyah Ekran Modu)</span>
               </button>
             </div>
           </div>
@@ -395,43 +402,35 @@
           </div>
         </div>
 
-        <!-- Viewer Pane 3: Bluetooth Modu (Left: Paired + "+" button; Right: Bluetooth History) -->
-        <div class="setup-grid setup-grid-two-col" id="v-pane-bluetooth" hidden>
-          <div class="setup-card">
+        <!-- Viewer Pane 3: Bluetooth Modu (Ultra-clean Modal-Based Layout) -->
+        <div class="bt-viewer-shell" id="v-pane-bluetooth" hidden>
+          <div class="bt-action-bar bt-action-bar-top">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-v-open-bt-paired">Bağlı / Eşli Cihazlar</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-v-open-bt-new">+ Yeni Cihaz Bağla</button>
+          </div>
+
+          <div class="setup-card history-card">
             <div class="subhead-row">
               <div>
-                <h3>Eşleştirilmiş Bluetooth Cihazları</h3>
-                <p class="muted">İzlemek istediğiniz cihazı seçin veya çift tıklayın.</p>
+                <h3>Önceden İzlenen Cihazlar</h3>
+                <p class="muted">Bluetooth geçmişi — tek tıkla seç, çift tıkla hemen bağlan.</p>
               </div>
-              <div class="header-btn-group">
-                <button type="button" class="btn btn-primary btn-xs btn-plus" id="btn-bt-pair-v" title="Yeni Cihaz Eşleştir" aria-label="Yeni Cihaz Eşleştir">+</button>
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-v">Yenile</button>
-              </div>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-clear-bt-history">Temizle</button>
             </div>
-            <div class="peer-list" id="viewer-bt-list">
-              <div class="peer-empty">Bluetooth cihazları yükleniyor…</div>
+
+            <div class="history-list" id="bt-history-list">
+              <div class="peer-empty">Henüz kayıtlı Bluetooth bağlantısı yok.</div>
             </div>
+
             <div class="endpoint-box">
               <div>
                 <span class="endpoint-label">Seçili Bluetooth Cihazı</span>
                 <strong class="endpoint-value" id="viewer-bt-name">Cihaz seçilmedi</strong>
               </div>
             </div>
+
             <div class="setup-actions">
               <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect-bt">Bağlan</button>
-            </div>
-          </div>
-
-          <div class="setup-card history-card">
-            <div class="subhead-row">
-              <div>
-                <h3>Bluetooth Geçmişi</h3>
-                <p class="muted">Tek tıkla seç, çift tıkla hemen bağlan.</p>
-              </div>
-              <button type="button" class="btn btn-ghost btn-xs" id="btn-clear-bt-history">Temizle</button>
-            </div>
-            <div class="history-list" id="bt-history-list">
-              <div class="peer-empty">Henüz kayıtlı Bluetooth bağlantısı yok.</div>
             </div>
           </div>
         </div>
@@ -608,10 +607,10 @@
             <div class="about-card" id="aboutVersionCard" role="button" tabindex="0" aria-label="Uygulama Bilgisi">
               <div class="about-card-head">
                 <h3>Uygulama Bilgisi</h3>
-                <span class="about-badge mono">v1.5.0</span>
+                <span class="about-badge mono">v1.6.0</span>
               </div>
               <div class="about-rows">
-                <p>Sürüm: <strong>v1.5.0 (Windows x64)</strong></p>
+                <p>Sürüm: <strong>v1.6.0 (Windows x64)</strong></p>
                 <p>Yayıncı: <strong>ProjectTieneDiaga</strong></p>
                 <p>Lisans: <strong>MIT (ProjectTieneDiaga)</strong></p>
               </div>
@@ -636,7 +635,7 @@
             </div>
           </div>
 
-          <div class="modal-footer-ver">Owlwatch.exe v1.5.0 (x64) • ProjectTieneDiaga</div>
+          <div class="modal-footer-ver">Owlwatch.exe v1.6.0 (x64) • ProjectTieneDiaga</div>
         </div>
       </div>
     </div>
@@ -659,6 +658,53 @@
             <button type="submit" class="btn btn-primary btn-sm" id="btn-master-pw-submit">Onayla</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Bluetooth Modal 1: Paired / Connected Devices -->
+    <div class="modal-backdrop modal-backdrop-top" id="btPairedModal" hidden role="dialog" aria-modal="true" aria-labelledby="bt-paired-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="bt-paired-title">Eşli / Bağlı Cihazlar</h2>
+          <div class="header-btn-group">
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-paired-refresh">Yenile</button>
+            <button type="button" class="modal-close" id="btn-bt-paired-close" aria-label="Kapat">×</button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <p class="muted" id="bt-paired-subtitle">Bağlanmak istediğiniz eşli cihazı seçin veya çift tıklayın.</p>
+          <div class="peer-list bt-modal-list" id="bt-paired-modal-list">
+            <div class="peer-empty">Eşleştirilmiş Bluetooth cihazları yükleniyor…</div>
+          </div>
+          <div class="modal-footer-bar" id="bt-paired-broadcast-footer" hidden>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-bt-paired-any">Tüm Eşli Cihazlara Aç</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bluetooth Modal 2: Scan & Pair New Device -->
+    <div class="modal-backdrop modal-backdrop-top" id="btNewDeviceModal" hidden role="dialog" aria-modal="true" aria-labelledby="bt-new-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="bt-new-title">Yeni Cihaz Bağla</h2>
+          <div class="header-btn-group">
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-scan-refresh">Tekrar Tara</button>
+            <button type="button" class="modal-close" id="btn-bt-new-close" aria-label="Kapat">×</button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div class="bt-scan-banner" id="bt-scan-banner" hidden>
+            <span class="pulse-dot pulse-cyan"></span>
+            <span>Yakındaki Bluetooth cihazları taranıyor…</span>
+          </div>
+          <div class="peer-list bt-modal-list" id="bt-nearby-list">
+            <div class="peer-empty">Yakındaki cihazları bulmak için tarama başlatılıyor…</div>
+          </div>
+          <div class="modal-footer-bar">
+            <button type="button" class="btn btn-ghost btn-sm btn-block" id="btn-bt-os-settings">Windows Bluetooth Ayarlarını Aç</button>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -1,4 +1,4 @@
-/* Owlwatch Windows Desktop (.exe) v1.4.0 — 100% Offline, Zero CDN */
+/* Owlwatch Windows Desktop (.exe) v1.6.0 — 100% Offline, Zero CDN */
 [hidden] {
   display: none !important;
 }
@@ -1370,4 +1370,122 @@ select:focus-visible,
     justify-content: center;
     width: calc(100% - 24px);
   }
+}
+
+/* v1.6.0 Modal-Based Bluetooth UI */
+.bt-viewer-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 680px;
+}
+
+.bt-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.bt-action-bar-top {
+  justify-content: flex-start;
+}
+
+.bt-profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.bt-modal-list {
+  max-height: 320px;
+}
+
+.bt-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.bt-device-row:hover {
+  background: var(--card-hover);
+  border-color: var(--border-strong);
+}
+
+.bt-device-row.is-selected {
+  border-color: var(--cyan);
+  background: var(--cyan-soft);
+}
+
+.bt-device-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+
+.bt-device-main strong {
+  display: block;
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-device-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bt-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.bt-pill-connected {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: rgba(94, 242, 140, 0.35);
+}
+
+.bt-scan-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--cyan-soft);
+  border: 1px solid rgba(0, 216, 255, 0.3);
+  color: var(--cyan);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.modal-footer-bar {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

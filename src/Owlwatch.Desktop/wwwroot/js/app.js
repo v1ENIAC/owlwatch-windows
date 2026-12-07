@@ -10,6 +10,7 @@
     viewerMode: "lan",
     localIp: "",
     selectedBtBroadcast: null,
+    btModalContext: "viewer",
     vSelectedBtAddress: "",
     vSelectedBtName: "",
     vSelectedBtDevice: null,
@@ -95,9 +96,10 @@
     el.bRemoteIp = document.getElementById("broadcast-remote-ip");
     el.btnRefreshRemoteIp = document.getElementById("btn-refresh-remote-ip");
     el.btnShareRemoteIp = document.getElementById("btn-share-remote-ip");
-    el.bBtList = document.getElementById("broadcast-bt-list");
-    el.btnBtPairB = document.getElementById("btn-bt-pair-b");
-    el.btnBtRefreshB = document.getElementById("btn-bt-refresh-b");
+    el.btnBOpenBtPaired = document.getElementById("btn-b-open-bt-paired");
+    el.btnBOpenBtNew = document.getElementById("btn-b-open-bt-new");
+    el.bBtTarget = document.getElementById("broadcast-bt-target");
+    el.btnBBtClear = document.getElementById("btn-b-bt-clear");
     el.btnStartBroadcast = document.getElementById("btn-start-broadcast");
 
     // Hidden TieneDiaga Panel card
@@ -136,9 +138,21 @@
     el.remoteHistoryList = document.getElementById("remote-history-list");
     el.btnClearRemoteHistory = document.getElementById("btn-clear-remote-history");
 
-    el.vBtList = document.getElementById("viewer-bt-list");
-    el.btnBtPairV = document.getElementById("btn-bt-pair-v");
-    el.btnBtRefreshV = document.getElementById("btn-bt-refresh-v");
+    el.btnVOpenBtPaired = document.getElementById("btn-v-open-bt-paired");
+    el.btnVOpenBtNew = document.getElementById("btn-v-open-bt-new");
+    el.btPairedModal = document.getElementById("btPairedModal");
+    el.btPairedSubtitle = document.getElementById("bt-paired-subtitle");
+    el.btPairedModalList = document.getElementById("bt-paired-modal-list");
+    el.btnBtPairedRefresh = document.getElementById("btn-bt-paired-refresh");
+    el.btnBtPairedClose = document.getElementById("btn-bt-paired-close");
+    el.btPairedBroadcastFooter = document.getElementById("bt-paired-broadcast-footer");
+    el.btnBtPairedAny = document.getElementById("btn-bt-paired-any");
+    el.btNewDeviceModal = document.getElementById("btNewDeviceModal");
+    el.btScanBanner = document.getElementById("bt-scan-banner");
+    el.btNearbyList = document.getElementById("bt-nearby-list");
+    el.btnBtScanRefresh = document.getElementById("btn-bt-scan-refresh");
+    el.btnBtNewClose = document.getElementById("btn-bt-new-close");
+    el.btnBtOsSettings = document.getElementById("btn-bt-os-settings");
     el.vBtName = document.getElementById("viewer-bt-name");
     el.btnViewerConnectBt = document.getElementById("btn-viewer-connect-bt");
     el.btHistoryList = document.getElementById("bt-history-list");
@@ -570,9 +584,7 @@
     if (mode === "remote" && state.settings.tieneDiagaUnlocked === true) {
       refreshTieneDiagaStatus();
     }
-    if (mode === "bluetooth") {
-      loadBluetoothPaired("broadcast");
-    } else {
+    if (mode !== "bluetooth") {
       refreshLocalIp();
     }
   }
@@ -598,8 +610,6 @@
 
     if (mode === "lan") {
       startLanDiscovery();
-    } else if (mode === "bluetooth") {
-      loadBluetoothPaired("viewer");
     }
   }
 
@@ -612,12 +622,42 @@
     }
   }
 
-  async function loadBluetoothPaired(target) {
-    var container = target === "broadcast" ? el.bBtList : el.vBtList;
+  function updateBroadcasterBtTargetUI() {
+    if (state.selectedBtBroadcast) {
+      var bName = state.selectedBtBroadcast.name || "Bluetooth Cihazı";
+      var bAddr = state.selectedBtBroadcast.address || "";
+      el.bBtTarget.textContent = bName + (bAddr ? " (" + bAddr + ")" : "");
+      el.btnBBtClear.hidden = false;
+    } else {
+      el.bBtTarget.textContent = "Tüm eşli cihazlara açık";
+      el.btnBBtClear.hidden = true;
+    }
+  }
+
+  function closeBtPairedModal() {
+    el.btPairedModal.hidden = true;
+  }
+
+  function closeBtNewDeviceModal() {
+    el.btNewDeviceModal.hidden = true;
+  }
+
+  function openBtPairedModal(context) {
+    state.btModalContext = context === "broadcast" ? "broadcast" : "viewer";
+    el.btPairedSubtitle.textContent = state.btModalContext === "broadcast"
+      ? "Yayın için hedef eşli cihaz seçin veya tüm eşli cihazlara açık bırakın."
+      : "Bağlanmak istediğiniz eşli cihazı seçin, çift tıklayın veya Bağlan'a basın.";
+    el.btPairedBroadcastFooter.hidden = state.btModalContext !== "broadcast";
+    el.btPairedModal.hidden = false;
+    loadBluetoothPairedModal();
+  }
+
+  async function loadBluetoothPairedModal() {
+    var container = el.btPairedModalList;
     container.textContent = "";
     var loading = document.createElement("div");
     loading.className = "peer-empty";
-    loading.textContent = "Eşleştirilmiş Bluetooth cihazları taranıyor…";
+    loading.textContent = "Eşleştirilmiş Bluetooth cihazları yükleniyor…";
     container.appendChild(loading);
 
     try {
@@ -628,62 +668,84 @@
       if (!list.length) {
         var empty = document.createElement("div");
         empty.className = "peer-empty";
-        empty.textContent = "Eşleştirilmiş Bluetooth cihazı bulunamadı. '+' ile yeni cihaz ekleyin.";
+        empty.textContent = "Eşleştirilmiş Bluetooth cihazı bulunamadı. '+ Yeni Cihaz Bağla' ile ekleyin.";
         container.appendChild(empty);
         return;
       }
 
       list.forEach(function (dev) {
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "peer-item";
         var addr = dev.address || dev.id || "";
         var name = dev.name || "Bluetooth Cihazı";
 
-        if (target === "viewer" && state.vSelectedBtAddress && state.vSelectedBtAddress === addr) {
-          btn.classList.add("is-selected");
-        }
+        var row = document.createElement("div");
+        row.className = "bt-device-row";
+        var isSelected = state.btModalContext === "broadcast"
+          ? Boolean(state.selectedBtBroadcast && (state.selectedBtBroadcast.address || state.selectedBtBroadcast.id) === addr)
+          : Boolean(state.vSelectedBtAddress && state.vSelectedBtAddress === addr);
+        if (isSelected) row.classList.add("is-selected");
 
-        var left = document.createElement("div");
+        var mainBtn = document.createElement("button");
+        mainBtn.type = "button";
+        mainBtn.className = "bt-device-main";
         var title = document.createElement("strong");
         title.textContent = name;
         var sub = document.createElement("span");
         sub.className = "peer-sub mono";
         sub.textContent = addr;
-        left.appendChild(title);
-        left.appendChild(sub);
+        mainBtn.appendChild(title);
+        mainBtn.appendChild(sub);
 
-        var badge = document.createElement("span");
-        badge.className = "peer-sub";
-        badge.textContent = dev.connected ? "Bağlı" : "Eşli";
+        var actions = document.createElement("div");
+        actions.className = "bt-device-actions";
 
-        btn.appendChild(left);
-        btn.appendChild(badge);
+        var pill = document.createElement("span");
+        pill.className = "bt-pill" + (dev.connected ? " bt-pill-connected" : "");
+        pill.textContent = dev.connected ? "Bağlı" : "Eşli";
+        actions.appendChild(pill);
 
-        function selectBtItem() {
-          var siblings = container.querySelectorAll(".peer-item");
-          siblings.forEach(function (s) { s.classList.remove("is-selected"); });
-          btn.classList.add("is-selected");
-
-          if (target === "broadcast") {
+        function selectDevice() {
+          if (state.btModalContext === "broadcast") {
             state.selectedBtBroadcast = dev;
+            updateBroadcasterBtTargetUI();
+            closeBtPairedModal();
+            showToast("Hedef cihaz: " + name);
           } else {
             state.vSelectedBtAddress = addr;
             state.vSelectedBtName = name;
             state.vSelectedBtDevice = dev;
             el.vBtName.textContent = name + (addr ? " (" + addr + ")" : "");
+            container.querySelectorAll(".bt-device-row").forEach(function (r) {
+              r.classList.remove("is-selected");
+            });
+            row.classList.add("is-selected");
           }
         }
 
-        btn.addEventListener("click", selectBtItem);
-        if (target === "viewer") {
-          btn.addEventListener("dblclick", function () {
-            selectBtItem();
+        mainBtn.addEventListener("click", selectDevice);
+
+        if (state.btModalContext === "viewer") {
+          mainBtn.addEventListener("dblclick", function () {
+            selectDevice();
+            closeBtPairedModal();
             connectToStream();
           });
+
+          var connBtn = document.createElement("button");
+          connBtn.type = "button";
+          connBtn.className = "btn btn-green btn-xs";
+          connBtn.textContent = "Bağlan";
+          connBtn.addEventListener("click", function (event) {
+            event.stopPropagation();
+            selectDevice();
+            closeBtPairedModal();
+            connectToStream();
+          });
+          actions.appendChild(connBtn);
         }
 
-        container.appendChild(btn);
+        row.appendChild(mainBtn);
+        row.appendChild(actions);
+        container.appendChild(row);
       });
     } catch (err) {
       container.textContent = "";
@@ -691,6 +753,82 @@
       errEl.className = "peer-empty";
       errEl.textContent = err.message || "Bluetooth listesi alınamadı.";
       container.appendChild(errEl);
+    }
+  }
+
+  function openBtNewDeviceModal() {
+    el.btNewDeviceModal.hidden = false;
+    scanNearbyBluetoothDevices();
+  }
+
+  async function scanNearbyBluetoothDevices() {
+    var container = el.btNearbyList;
+    el.btScanBanner.hidden = false;
+    el.btnBtScanRefresh.disabled = true;
+    container.textContent = "";
+
+    try {
+      var res = await bridge.request("bt.scanNearby", {}, 20000);
+      var list = (res && Array.isArray(res.devices)) ? res.devices : (Array.isArray(res) ? res : []);
+      container.textContent = "";
+
+      if (!list.length) {
+        var empty = document.createElement("div");
+        empty.className = "peer-empty";
+        empty.textContent = "Yakında eşleştirilebilir Bluetooth cihazı bulunamadı. Telefonun Bluetooth görünürlüğünü açıp 'Tekrar Tara'ya basın veya Windows Bluetooth ayarlarını kullanın.";
+        container.appendChild(empty);
+        return;
+      }
+
+      list.forEach(function (dev) {
+        var addr = dev.address || dev.id || "";
+        var name = dev.name || "Bilinmeyen Cihaz";
+
+        var row = document.createElement("div");
+        row.className = "bt-device-row";
+
+        var info = document.createElement("div");
+        info.className = "bt-device-main";
+        var title = document.createElement("strong");
+        title.textContent = name;
+        var sub = document.createElement("span");
+        sub.className = "peer-sub mono";
+        sub.textContent = addr;
+        info.appendChild(title);
+        info.appendChild(sub);
+
+        var pairBtn = document.createElement("button");
+        pairBtn.type = "button";
+        pairBtn.className = "btn btn-primary btn-xs";
+        pairBtn.textContent = dev.paired ? "Eşli" : "Eşleştir";
+        pairBtn.disabled = Boolean(dev.paired);
+        pairBtn.addEventListener("click", async function () {
+          pairBtn.disabled = true;
+          pairBtn.textContent = "Eşleştiriliyor…";
+          try {
+            await bridge.request("bt.pairDevice", { address: addr, name: name }, 25000);
+            pairBtn.textContent = "Eşleşti";
+            showToast(name + " eşleştirildi.");
+          } catch (err) {
+            pairBtn.disabled = false;
+            pairBtn.textContent = "Eşleştir";
+            showToast(err.message || "Eşleştirme başarısız.");
+          }
+        });
+
+        row.appendChild(info);
+        row.appendChild(pairBtn);
+        container.appendChild(row);
+      });
+    } catch (err) {
+      container.textContent = "";
+      var errEl = document.createElement("div");
+      errEl.className = "peer-empty";
+      errEl.textContent = err.message || "Bluetooth taraması başarısız.";
+      container.appendChild(errEl);
+    } finally {
+      el.btScanBanner.hidden = true;
+      el.btnBtScanRefresh.disabled = false;
     }
   }
 
@@ -744,10 +882,7 @@
 
   // Broadcaster Start / Stop
   async function startBroadcast() {
-    if (state.broadcastMode === "bluetooth" && !state.selectedBtBroadcast) {
-      showToast("Lütfen eşleştirilmiş bir Bluetooth cihazı seçin.");
-      return;
-    }
+    // Bluetooth broadcast can accept any paired device when no specific target is selected
 
     var pin = state.broadcastMode === "remote"
       ? (el.bRemotePin.value || "").trim()
@@ -800,7 +935,7 @@
       state.broadcasting = true;
       el.bcActiveMode.textContent = modeLabel(state.broadcastMode);
       el.bcActiveEndpoint.textContent = state.broadcastMode === "bluetooth"
-        ? (state.selectedBtBroadcast.name || "Bluetooth")
+        ? ((state.selectedBtBroadcast && state.selectedBtBroadcast.name) || "Tüm eşli cihazlara açık")
         : ((state.localIp || "LAN") + ":" + port + " · PIN " + pin);
       el.bcActiveViewers.textContent = "0";
       navigate("broadcastActive");
@@ -1197,9 +1332,13 @@
       }
     });
 
-    el.btnBtPairB.addEventListener("click", openBluetoothPairingSettings);
-    el.btnBtRefreshB.addEventListener("click", function () {
-      loadBluetoothPaired("broadcast");
+    el.btnBOpenBtPaired.addEventListener("click", function () {
+      openBtPairedModal("broadcast");
+    });
+    el.btnBOpenBtNew.addEventListener("click", openBtNewDeviceModal);
+    el.btnBBtClear.addEventListener("click", function () {
+      state.selectedBtBroadcast = null;
+      updateBroadcasterBtTargetUI();
     });
     el.btnStartBroadcast.addEventListener("click", startBroadcast);
     el.btnStopBroadcast.addEventListener("click", stopBroadcast);
@@ -1243,10 +1382,31 @@
         setViewerMode(tab.getAttribute("data-vmode"));
       });
     });
-    el.btnBtPairV.addEventListener("click", openBluetoothPairingSettings);
-    el.btnBtRefreshV.addEventListener("click", function () {
-      loadBluetoothPaired("viewer");
+    el.btnVOpenBtPaired.addEventListener("click", function () {
+      openBtPairedModal("viewer");
     });
+    el.btnVOpenBtNew.addEventListener("click", openBtNewDeviceModal);
+
+    // Bluetooth Modal 1 (#btPairedModal) events
+    el.btnBtPairedRefresh.addEventListener("click", loadBluetoothPairedModal);
+    el.btnBtPairedClose.addEventListener("click", closeBtPairedModal);
+    el.btPairedModal.addEventListener("click", function (event) {
+      if (event.target === el.btPairedModal) closeBtPairedModal();
+    });
+    el.btnBtPairedAny.addEventListener("click", function () {
+      state.selectedBtBroadcast = null;
+      updateBroadcasterBtTargetUI();
+      closeBtPairedModal();
+      showToast("Tüm eşli Bluetooth cihazlarına açık.");
+    });
+
+    // Bluetooth Modal 2 (#btNewDeviceModal) events
+    el.btnBtScanRefresh.addEventListener("click", scanNearbyBluetoothDevices);
+    el.btnBtNewClose.addEventListener("click", closeBtNewDeviceModal);
+    el.btNewDeviceModal.addEventListener("click", function (event) {
+      if (event.target === el.btNewDeviceModal) closeBtNewDeviceModal();
+    });
+    el.btnBtOsSettings.addEventListener("click", openBluetoothPairingSettings);
     el.btnPasteRemote.addEventListener("click", function () {
       if (navigator.clipboard && navigator.clipboard.readText) {
         navigator.clipboard.readText().then(function (txt) {
@@ -1364,6 +1524,10 @@
       if (event.key !== "Escape") return;
       if (!el.masterPasswordModal.hidden) {
         closeMasterPasswordModal();
+      } else if (!el.btNewDeviceModal.hidden) {
+        closeBtNewDeviceModal();
+      } else if (!el.btPairedModal.hidden) {
+        closeBtPairedModal();
       } else if (!el.settingsModal.hidden) {
         el.settingsModal.hidden = true;
       }
@@ -1453,7 +1617,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.5.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.6.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";

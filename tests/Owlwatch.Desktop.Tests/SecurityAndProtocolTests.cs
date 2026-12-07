@@ -13,8 +13,8 @@ public sealed class SecurityAndProtocolTests
     [Theory]
     [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
     [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Setup-x64.exe")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Setup-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Windows-x64.exe")]
     [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
@@ -65,6 +65,66 @@ public sealed class SecurityAndProtocolTests
     }
 
     [Fact]
+    public void BluetoothMacAddress_Parses_And_Formats_RoundTrip()
+    {
+        Assert.True(BluetoothInteropService.ParseBluetoothAddress("C4:EF:3D:3E:66:C8", out ulong parsed));
+        Assert.Equal(0x0000C4EF3D3E66C8UL, parsed);
+        Assert.Equal("C4:EF:3D:3E:66:C8", BluetoothInteropService.FormatBluetoothAddress(parsed));
+
+        Assert.True(BluetoothInteropService.ParseBluetoothAddress("c4-ef-3d-3e-66-c8", out ulong dashParsed));
+        Assert.Equal(parsed, dashParsed);
+
+        Assert.False(BluetoothInteropService.ParseBluetoothAddress("", out _));
+        Assert.False(BluetoothInteropService.ParseBluetoothAddress("ZZ:EF:3D:3E:66:C8", out _));
+        Assert.False(BluetoothInteropService.ParseBluetoothAddress("C4:EF:3D", out _));
+    }
+
+    [Fact]
+    public async Task BluetoothRfcommTransport_Encodes_And_Decodes_OwbtBinaryFrames()
+    {
+        Assert.Equal(30, BluetoothRfcommTransport.GetSockAddrBthSize());
+
+        byte[] jpegPayload = [0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0x33, 0xFF, 0xD9];
+        byte[] telPayload = Encoding.UTF8.GetBytes("{\"battery\":87,\"charging\":true,\"mode\":\"sd\"}");
+        byte[] cmdPayload = Encoding.UTF8.GetBytes("{\"type\":\"flash\",\"enabled\":true}");
+
+        byte[] f1 = BluetoothRfcommTransport.EncodeFrame(BluetoothRfcommTransport.FrameTypeJpeg, jpegPayload);
+        byte[] f2 = BluetoothRfcommTransport.EncodeFrame(BluetoothRfcommTransport.FrameTypeTelemetryJson, telPayload);
+        byte[] f3 = BluetoothRfcommTransport.EncodeFrame(BluetoothRfcommTransport.FrameTypeCommandJson, cmdPayload);
+
+        using var ms = new MemoryStream();
+        ms.Write(f1);
+        ms.Write(f2);
+        ms.Write(f3);
+        ms.Position = 0;
+
+        OwbtFrame? r1 = await BluetoothRfcommTransport.TryReadFrameAsync(ms);
+        OwbtFrame? r2 = await BluetoothRfcommTransport.TryReadFrameAsync(ms);
+        OwbtFrame? r3 = await BluetoothRfcommTransport.TryReadFrameAsync(ms);
+        OwbtFrame? eof = await BluetoothRfcommTransport.TryReadFrameAsync(ms);
+
+        Assert.NotNull(r1);
+        Assert.Equal(BluetoothRfcommTransport.FrameTypeJpeg, r1!.Type);
+        Assert.Equal(jpegPayload, r1.Payload);
+
+        Assert.NotNull(r2);
+        Assert.Equal(BluetoothRfcommTransport.FrameTypeTelemetryJson, r2!.Type);
+        Assert.Equal(telPayload, r2.Payload);
+
+        Assert.NotNull(r3);
+        Assert.Equal(BluetoothRfcommTransport.FrameTypeCommandJson, r3!.Type);
+        Assert.Equal(cmdPayload, r3.Payload);
+
+        Assert.Null(eof);
+
+        using var badStream = new MemoryStream(Encoding.ASCII.GetBytes("BADM\x01\x00\x00\x02hi"));
+        Assert.Null(await BluetoothRfcommTransport.TryReadFrameAsync(badStream));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            BluetoothRfcommTransport.EncodeFrame(BluetoothRfcommTransport.FrameTypeJpeg, new byte[BluetoothRfcommTransport.MaxFramePayloadBytes + 1]));
+    }
+
+    [Fact]
     public void SettingsService_ConnectionHistory_Upserts_Deduplicates_And_CapsPerMode()
     {
         string tempSettings = Path.Combine(Path.GetTempPath(), $"owlwatch-settings-{Guid.NewGuid():N}.json");
@@ -86,7 +146,6 @@ public sealed class SecurityAndProtocolTests
             Assert.Equal(AppSettings.MaxConnectionHistoryPerMode, lanItems.Count);
             Assert.Equal("192.168.1.22:41890", lanItems[0].Endpoint);
 
-            // Upserting an existing endpoint moves it to top without duplicating.
             svc.UpsertHistory(new ConnectionHistoryEntry
             {
                 Mode = "lan",
@@ -218,13 +277,13 @@ public sealed class SecurityAndProtocolTests
     [Fact]
     public async Task GitHubOtaVerification_ChecksSemVer_PrefersSetupInstaller_And_DeletesOnSha256Mismatch()
     {
-        Assert.True(GitHubOtaService.IsNewerVersion("1.3.0", "v1.4.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.4.0", "v1.4.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.4.0", "v1.3.9"));
+        Assert.True(GitHubOtaService.IsNewerVersion("1.5.0", "v1.6.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.6.0", "v1.6.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.6.0", "v1.5.9"));
 
         var preferred = GitHubOtaService.SelectPreferredExeAsset([
-            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Windows-x64.exe", 55_000_000),
-            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Setup-x64.exe", 52_000_000)
+            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Windows-x64.exe", 55_000_000),
+            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Setup-x64.exe", 52_000_000)
         ]);
         Assert.NotNull(preferred);
         Assert.Equal("Owlwatch-Setup-x64.exe", preferred!.Name);

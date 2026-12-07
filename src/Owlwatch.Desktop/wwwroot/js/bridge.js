@@ -154,6 +154,10 @@
         return { devices: [] };
       case "bt.openPairingSettings":
         return { opened: true };
+      case "bt.scanNearby":
+        return { devices: [] };
+      case "bt.pairDevice":
+        return { paired: true, address: p.address || "", name: p.name || "" };
       case "tienediaga.status":
         return { paired: mockTdPaired, deviceLabel: mockTdPaired ? "Windows Masaüstü" : "" };
       case "tienediaga.pairClaim":
@@ -163,7 +167,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.4.0", latestVersion: "1.4.0", updateAvailable: false };
+        return { currentVersion: "1.6.0", latestVersion: "1.6.0", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:
