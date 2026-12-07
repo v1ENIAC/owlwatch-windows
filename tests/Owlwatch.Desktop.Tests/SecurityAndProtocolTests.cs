@@ -12,7 +12,8 @@ public sealed class SecurityAndProtocolTests
     [Theory]
     [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
     [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.1.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Setup-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Windows-x64.exe")]
     [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
@@ -154,23 +155,52 @@ public sealed class SecurityAndProtocolTests
     }
 
     [Fact]
-    public async Task GitHubOtaVerification_ChecksSemVer_And_DeletesOnSha256Mismatch()
+    public async Task GitHubOtaVerification_ChecksSemVer_PrefersSetupInstaller_And_DeletesOnSha256Mismatch()
     {
-        Assert.True(GitHubOtaService.IsNewerVersion("1.0.0", "v1.0.1"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.0.0", "v1.0.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.2.0", "v1.1.9"));
+        Assert.True(GitHubOtaService.IsNewerVersion("1.2.0", "v1.3.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.3.0", "v1.3.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.3.0", "v1.2.9"));
 
-        byte[] payload = Encoding.UTF8.GetBytes("simulated-owlwatch-windows-exe-binary");
-        string expectedHash = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
-        string sums = $"{expectedHash}  Owlwatch-Windows-x64.exe\n";
-        Assert.Equal(expectedHash, GitHubOtaService.ParseSha256ForAsset(sums, "Owlwatch-Windows-x64.exe"));
+        var preferred = GitHubOtaService.SelectPreferredExeAsset([
+            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Windows-x64.exe", 55_000_000),
+            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Setup-x64.exe", 52_000_000)
+        ]);
+        Assert.NotNull(preferred);
+        Assert.Equal("Owlwatch-Setup-x64.exe", preferred!.Name);
+
+        var fallback = GitHubOtaService.SelectPreferredExeAsset([
+            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.2.0/Owlwatch-Windows-x64.exe", 55_000_000)
+        ]);
+        Assert.NotNull(fallback);
+        Assert.Equal("Owlwatch-Windows-x64.exe", fallback!.Name);
+
+        byte[] payload = Encoding.UTF8.GetBytes("simulated-owlwatch-setup-x64-binary");
+        string setupHash = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        string portableHash = new string('a', 64);
+        string sums = $"{setupHash}  Owlwatch-Setup-x64.exe\n{portableHash}  Owlwatch-Windows-x64.exe\n";
+        Assert.Equal(setupHash, GitHubOtaService.ParseSha256ForAsset(sums, "Owlwatch-Setup-x64.exe"));
+        Assert.Equal(portableHash, GitHubOtaService.ParseSha256ForAsset(sums, "Owlwatch-Windows-x64.exe"));
+
+        string manifestJson = $$"""
+            {
+              "fileName": "Owlwatch-Setup-x64.exe",
+              "sha256": "{{setupHash}}",
+              "assets": {
+                "installer": { "fileName": "Owlwatch-Setup-x64.exe", "sha256": "{{setupHash}}" },
+                "portable": { "fileName": "Owlwatch-Windows-x64.exe", "sha256": "{{portableHash}}" }
+              }
+            }
+            """;
+        Assert.Equal(setupHash, GitHubOtaService.ParseManifestSha256ForAsset(manifestJson, "Owlwatch-Setup-x64.exe"));
+        Assert.Equal(portableHash, GitHubOtaService.ParseManifestSha256ForAsset(manifestJson, "Owlwatch-Windows-x64.exe"));
+        Assert.Null(GitHubOtaService.ParseManifestSha256ForAsset(manifestJson, "Other.exe"));
 
         string tempExe = Path.Combine(Path.GetTempPath(), $"owlwatch-ota-{Guid.NewGuid():N}.exe");
         try
         {
             using (var okStream = new MemoryStream(payload))
             {
-                bool ok = await GitHubOtaService.StreamAndVerifySha256Async(okStream, tempExe, expectedHash);
+                bool ok = await GitHubOtaService.StreamAndVerifySha256Async(okStream, tempExe, setupHash);
                 Assert.True(ok);
                 Assert.True(File.Exists(tempExe));
             }

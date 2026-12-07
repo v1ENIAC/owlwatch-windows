@@ -10,6 +10,8 @@ using Owlwatch.Desktop.Security;
 
 namespace Owlwatch.Desktop.Services;
 
+public sealed record ReleaseAssetCandidate(string Name, string DownloadUrl, long SizeBytes);
+
 /// <summary>
 /// Doğrudan GitHub Releases API (`v1ENIAC/owlwatch-windows`) üzerinden SemVer kontrolü ve
 /// akış SHA-256 doğrulamalı OTA güncelleyici.
@@ -17,11 +19,15 @@ namespace Owlwatch.Desktop.Services;
 public sealed class GitHubOtaService : IDisposable
 {
     public const string DefaultReleasesLatestUrl = "https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest";
+    public const string PreferredInstallerAssetName = "Owlwatch-Setup-x64.exe";
+    public const string PortableAssetName = "Owlwatch-Windows-x64.exe";
     public const long MaxExeBytes = 250L * 1024L * 1024L;
+    private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(20);
 
     private readonly HttpClient _http;
     private readonly string _releasesUrl;
     private string? _lastEtag;
+    private UpdateReleaseInfo? _lastReleaseInfo;
 
     public GitHubOtaService(string releasesUrl = DefaultReleasesLatestUrl, HttpMessageHandler? customHandler = null)
     {
@@ -35,15 +41,15 @@ public sealed class GitHubOtaService : IDisposable
         };
         _http = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromMinutes(10)
         };
-        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Owlwatch-Windows-Desktop/1.0");
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Owlwatch-Windows-Desktop/1.3");
     }
 
     public static string GetCurrentVersionString()
     {
         Version? v = Assembly.GetExecutingAssembly().GetName().Version;
-        return v is null ? "1.0.0" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+        return v is null ? "1.3.0" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
     public static bool IsNewerVersion(string currentVersion, string candidateVersion)
@@ -63,6 +69,37 @@ public sealed class GitHubOtaService : IDisposable
         return Version.TryParse(cleaned, out version!);
     }
 
+    public static ReleaseAssetCandidate? SelectPreferredExeAsset(IEnumerable<ReleaseAssetCandidate> candidates)
+    {
+        ReleaseAssetCandidate? setup = null;
+        ReleaseAssetCandidate? portable = null;
+        ReleaseAssetCandidate? fallbackExe = null;
+
+        foreach (ReleaseAssetCandidate item in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(item.Name) ||
+                !item.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (item.Name.Equals(PreferredInstallerAssetName, StringComparison.OrdinalIgnoreCase))
+            {
+                setup = item;
+            }
+            else if (item.Name.Equals(PortableAssetName, StringComparison.OrdinalIgnoreCase))
+            {
+                portable = item;
+            }
+            else
+            {
+                fallbackExe ??= item;
+            }
+        }
+
+        return setup ?? portable ?? fallbackExe;
+    }
+
     public static string? ParseSha256ForAsset(string sha256SumsText, string assetName)
     {
         if (string.IsNullOrWhiteSpace(sha256SumsText) || string.IsNullOrWhiteSpace(assetName))
@@ -79,9 +116,7 @@ public sealed class GitHubOtaService : IDisposable
             {
                 string hash = parts[0].Trim().ToLowerInvariant();
                 string file = parts[^1].Trim().TrimStart('*');
-                if (file.Equals(assetName, StringComparison.OrdinalIgnoreCase) &&
-                    hash.Length == 64 &&
-                    hash.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+                if (file.Equals(assetName, StringComparison.OrdinalIgnoreCase) && IsValidSha256Hex(hash))
                 {
                     return hash;
                 }
@@ -90,14 +125,105 @@ public sealed class GitHubOtaService : IDisposable
         return null;
     }
 
+    public static string? ParseManifestSha256ForAsset(string manifestJson, string assetName)
+    {
+        if (string.IsNullOrWhiteSpace(manifestJson) || string.IsNullOrWhiteSpace(assetName))
+        {
+            return null;
+        }
+
+        try
+        {
+            using JsonDocument mDoc = JsonDocument.Parse(manifestJson);
+            JsonElement root = mDoc.RootElement;
+
+            // 1. Check structured assets.<key> entries (installer / portable) by exact fileName match.
+            if (root.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty prop in assetsEl.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                    string fName = prop.Value.TryGetProperty("fileName", out JsonElement fnEl)
+                        ? (fnEl.GetString() ?? "").Trim()
+                        : "";
+                    string h = prop.Value.TryGetProperty("sha256", out JsonElement hEl)
+                        ? (hEl.GetString() ?? "").Trim().ToLowerInvariant()
+                        : "";
+                    if (fName.Equals(assetName, StringComparison.OrdinalIgnoreCase) && IsValidSha256Hex(h))
+                    {
+                        return h;
+                    }
+                }
+            }
+
+            // 2. Check explicit top-level installerSha256 when targeting Owlwatch-Setup-x64.exe.
+            if (assetName.Equals(PreferredInstallerAssetName, StringComparison.OrdinalIgnoreCase) &&
+                root.TryGetProperty("installerSha256", out JsonElement instHashEl))
+            {
+                string instHash = (instHashEl.GetString() ?? "").Trim().ToLowerInvariant();
+                if (IsValidSha256Hex(instHash))
+                {
+                    return instHash;
+                }
+            }
+
+            // 3. Check top-level fileName + sha256 ONLY if fileName strictly matches assetName.
+            string manifestFile = root.TryGetProperty("fileName", out JsonElement fEl)
+                ? (fEl.GetString() ?? "").Trim()
+                : "";
+            if (manifestFile.Equals(assetName, StringComparison.OrdinalIgnoreCase) &&
+                root.TryGetProperty("sha256", out JsonElement sEl))
+            {
+                string topHash = (sEl.GetString() ?? "").Trim().ToLowerInvariant();
+                if (IsValidSha256Hex(topHash))
+                {
+                    return topHash;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed manifest JSON.
+        }
+
+        return null;
+    }
+
     public async Task<UpdateReleaseInfo> CheckForUpdateAsync(CancellationToken ct = default)
     {
         string current = GetCurrentVersionString();
-        using HttpResponseMessage resp = await GetWithSafeRedirectsAsync(_releasesUrl, "application/vnd.github+json", _lastEtag, ct).ConfigureAwait(false);
+        using var releaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        releaseCts.CancelAfter(MetadataRequestTimeout);
+
+        using HttpResponseMessage resp = await GetWithSafeRedirectsAsync(
+            _releasesUrl,
+            "application/vnd.github+json",
+            _lastEtag,
+            releaseCts.Token).ConfigureAwait(false);
+
         if (resp.StatusCode == HttpStatusCode.NotModified)
         {
+            if (_lastReleaseInfo is not null)
+            {
+                bool cachedNewer = IsNewerVersion(current, _lastReleaseInfo.LatestVersion) &&
+                                   !string.IsNullOrEmpty(_lastReleaseInfo.DownloadUrl);
+                return new UpdateReleaseInfo
+                {
+                    UpdateAvailable = cachedNewer,
+                    CurrentVersion = current,
+                    LatestVersion = _lastReleaseInfo.LatestVersion,
+                    TagName = _lastReleaseInfo.TagName,
+                    AssetName = _lastReleaseInfo.AssetName,
+                    DownloadUrl = _lastReleaseInfo.DownloadUrl,
+                    Sha256 = _lastReleaseInfo.Sha256,
+                    SizeBytes = _lastReleaseInfo.SizeBytes,
+                    ReleaseNotes = _lastReleaseInfo.ReleaseNotes
+                };
+            }
+
             return new UpdateReleaseInfo { UpdateAvailable = false, CurrentVersion = current, LatestVersion = current };
         }
+
         if (resp.StatusCode == HttpStatusCode.NotFound)
         {
             throw new InvalidOperationException("GitHub deposunda yayın bulunamadı (404). Depo Public olduğundan emin olun.");
@@ -109,15 +235,13 @@ public sealed class GitHubOtaService : IDisposable
             _lastEtag = resp.Headers.ETag.Tag;
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        string json = await resp.Content.ReadAsStringAsync(releaseCts.Token).ConfigureAwait(false);
         using JsonDocument doc = JsonDocument.Parse(json);
         string tagName = doc.RootElement.TryGetProperty("tag_name", out JsonElement tagEl) ? tagEl.GetString() ?? "" : "";
         string notes = doc.RootElement.TryGetProperty("body", out JsonElement bodyEl) ? bodyEl.GetString() ?? "" : "";
         string latestVer = tagName.TrimStart('v', 'V');
 
-        string? exeUrl = null;
-        string? exeName = null;
-        long exeSize = 0;
+        var exeCandidates = new List<ReleaseAssetCandidate>();
         string? shaSumsUrl = null;
         string? manifestUrl = null;
 
@@ -134,9 +258,8 @@ public sealed class GitHubOtaService : IDisposable
 
                 if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
-                    exeName = name;
-                    exeUrl = dlUrl;
-                    exeSize = asset.TryGetProperty("size", out JsonElement sz) && sz.TryGetInt64(out long l) ? l : 0;
+                    long szVal = asset.TryGetProperty("size", out JsonElement sz) && sz.TryGetInt64(out long l) ? l : 0;
+                    exeCandidates.Add(new ReleaseAssetCandidate(name, dlUrl, szVal));
                 }
                 else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
                 {
@@ -149,32 +272,38 @@ public sealed class GitHubOtaService : IDisposable
             }
         }
 
+        ReleaseAssetCandidate? selectedExe = SelectPreferredExeAsset(exeCandidates);
+        string? exeName = selectedExe?.Name;
+        string? exeUrl = selectedExe?.DownloadUrl;
+        long exeSize = selectedExe?.SizeBytes ?? 0;
+
         string sha256 = "";
-        if (!string.IsNullOrEmpty(manifestUrl))
+        if (!string.IsNullOrEmpty(shaSumsUrl) && !string.IsNullOrEmpty(exeName))
         {
-            using HttpResponseMessage mResp = await GetWithSafeRedirectsAsync(manifestUrl, "application/json", null, ct).ConfigureAwait(false);
-            if (mResp.IsSuccessStatusCode)
-            {
-                string mJson = await mResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                using JsonDocument mDoc = JsonDocument.Parse(mJson);
-                if (mDoc.RootElement.TryGetProperty("sha256", out JsonElement sEl))
-                {
-                    sha256 = (sEl.GetString() ?? "").Trim().ToLowerInvariant();
-                }
-            }
-        }
-        if (string.IsNullOrEmpty(sha256) && !string.IsNullOrEmpty(shaSumsUrl) && !string.IsNullOrEmpty(exeName))
-        {
-            using HttpResponseMessage sResp = await GetWithSafeRedirectsAsync(shaSumsUrl, "text/plain", null, ct).ConfigureAwait(false);
+            using var sumsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            sumsCts.CancelAfter(MetadataRequestTimeout);
+            using HttpResponseMessage sResp = await GetWithSafeRedirectsAsync(shaSumsUrl, "text/plain", null, sumsCts.Token).ConfigureAwait(false);
             if (sResp.IsSuccessStatusCode)
             {
-                string sums = await sResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string sums = await sResp.Content.ReadAsStringAsync(sumsCts.Token).ConfigureAwait(false);
                 sha256 = ParseSha256ForAsset(sums, exeName) ?? "";
             }
         }
 
+        if (string.IsNullOrEmpty(sha256) && !string.IsNullOrEmpty(manifestUrl) && !string.IsNullOrEmpty(exeName))
+        {
+            using var manCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            manCts.CancelAfter(MetadataRequestTimeout);
+            using HttpResponseMessage mResp = await GetWithSafeRedirectsAsync(manifestUrl, "application/json", null, manCts.Token).ConfigureAwait(false);
+            if (mResp.IsSuccessStatusCode)
+            {
+                string mJson = await mResp.Content.ReadAsStringAsync(manCts.Token).ConfigureAwait(false);
+                sha256 = ParseManifestSha256ForAsset(mJson, exeName) ?? "";
+            }
+        }
+
         bool newer = IsNewerVersion(current, latestVer) && !string.IsNullOrEmpty(exeUrl);
-        return new UpdateReleaseInfo
+        var info = new UpdateReleaseInfo
         {
             UpdateAvailable = newer,
             CurrentVersion = current,
@@ -186,13 +315,20 @@ public sealed class GitHubOtaService : IDisposable
             SizeBytes = exeSize,
             ReleaseNotes = notes
         };
+
+        _lastReleaseInfo = info;
+        return info;
     }
 
-    public async Task<string> DownloadAndVerifyAsync(string downloadUrl, string expectedSha256Hex, CancellationToken ct = default)
+    public async Task<string> DownloadAndVerifyAsync(
+        string downloadUrl,
+        string expectedSha256Hex,
+        string? assetName = null,
+        CancellationToken ct = default)
     {
         HostAllowlistValidator.RequireAllowedHttpsUri(downloadUrl);
         string expected = expectedSha256Hex.Trim().ToLowerInvariant();
-        if (expected.Length != 64 || !expected.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+        if (!IsValidSha256Hex(expected))
         {
             throw new InvalidOperationException("Geçerli SHA-256 doğrulama özeti bulunamadı; indirme reddedildi.");
         }
@@ -202,7 +338,9 @@ public sealed class GitHubOtaService : IDisposable
             "Owlwatch",
             "updates");
         Directory.CreateDirectory(updateDir);
-        string targetPath = Path.Combine(updateDir, "Owlwatch-Windows-x64-update.exe");
+
+        string safeFileName = ResolveSafeUpdateFileName(assetName, downloadUrl);
+        string targetPath = Path.Combine(updateDir, safeFileName);
 
         using HttpResponseMessage resp = await GetWithSafeRedirectsAsync(downloadUrl, "application/octet-stream", null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
@@ -215,6 +353,22 @@ public sealed class GitHubOtaService : IDisposable
         }
 
         return targetPath;
+    }
+
+    public static string ResolveSafeUpdateFileName(string? assetName, string downloadUrl)
+    {
+        string candidate = Path.GetFileName((assetName ?? "").Trim());
+        if (!string.IsNullOrWhiteSpace(candidate) &&
+            candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            !candidate.Contains("..", StringComparison.Ordinal) &&
+            candidate.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+        {
+            return candidate;
+        }
+
+        return downloadUrl.Contains(PreferredInstallerAssetName, StringComparison.OrdinalIgnoreCase)
+            ? PreferredInstallerAssetName
+            : "Owlwatch-Windows-x64-update.exe";
     }
 
     public static async Task<bool> StreamAndVerifySha256Async(
@@ -279,7 +433,10 @@ public sealed class GitHubOtaService : IDisposable
             Uri uri = HostAllowlistValidator.RequireAllowedHttpsUri(current);
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             req.Headers.TryAddWithoutValidation("Accept", accept);
-            req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+            if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+            }
             if (!string.IsNullOrWhiteSpace(etag) && hop == 0)
             {
                 req.Headers.TryAddWithoutValidation("If-None-Match", etag);
@@ -300,6 +457,11 @@ public sealed class GitHubOtaService : IDisposable
         }
 
         throw new InvalidOperationException("Çok fazla yönlendirme (redirect) tespit edildi.");
+    }
+
+    private static bool IsValidSha256Hex(string hex)
+    {
+        return hex.Length == 64 && hex.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
     }
 
     private static void TryDelete(string path)

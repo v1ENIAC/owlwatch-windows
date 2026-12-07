@@ -18,7 +18,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.2.0";
+    public const string AppVersion = "1.3.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -258,8 +258,9 @@ public sealed class WebBridgeRouter : IDisposable
             {
                 string downloadUrl = ReadString(payload, "downloadUrl");
                 string sha256 = ReadString(payload, "sha256");
-                bool launch = ReadBool(payload, "launch", false);
-                string savedPath = await _otaService.DownloadAndVerifyAsync(downloadUrl, sha256).ConfigureAwait(false);
+                string assetName = ReadString(payload, "assetName");
+                bool launch = ReadBool(payload, "launch", true);
+                string savedPath = await _otaService.DownloadAndVerifyAsync(downloadUrl, sha256, assetName).ConfigureAwait(false);
                 if (launch)
                 {
                     Process.Start(new ProcessStartInfo
@@ -268,7 +269,15 @@ public sealed class WebBridgeRouter : IDisposable
                         UseShellExecute = true
                     });
                 }
-                return new { verified = true, path = savedPath };
+                return new
+                {
+                    verified = true,
+                    launched = launch,
+                    path = savedPath,
+                    message = launch
+                        ? "Güncelleme doğrulandı ve kurulum sihirbazı başlatıldı."
+                        : "Güncelleme indirildi ve SHA-256 doğrulamasından geçti."
+                };
             }
 
             default:

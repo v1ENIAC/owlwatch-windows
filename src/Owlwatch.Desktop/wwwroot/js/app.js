@@ -39,7 +39,8 @@
     },
     aboutTapCount: 0,
     aboutTapTimer: null,
-    toastTimer: null
+    toastTimer: null,
+    pendingOtaRelease: null
   };
 
   var el = {};
@@ -1046,14 +1047,16 @@
       el.btnOtaCheck.disabled = true;
       el.otaStatusText.textContent = "GitHub Releases kontrol ediliyor…";
       el.otaDownloadRow.hidden = true;
+      state.pendingOtaRelease = null;
       try {
         var res = await bridge.request("ota.check", {});
-        if (res && res.updateAvailable) {
-          el.otaStatusText.textContent = "Yeni sürüm bulundu.";
-          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.2.1");
+        if (res && res.updateAvailable && res.downloadUrl) {
+          state.pendingOtaRelease = res;
+          el.otaStatusText.textContent = "Yeni sürüm bulundu (" + (res.assetName || "Owlwatch-Setup-x64.exe") + ").";
+          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.3.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.2.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.3.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1063,12 +1066,22 @@
     });
 
     el.btnOtaDownload.addEventListener("click", async function () {
+      if (!state.pendingOtaRelease || !state.pendingOtaRelease.downloadUrl) {
+        showToast("Önce güncellemeleri denetleyin.");
+        return;
+      }
       el.btnOtaDownload.disabled = true;
-      el.otaStatusText.textContent = "Paket indiriliyor ve SHA-256 doğrulaması yapılıyor…";
+      el.otaStatusText.textContent = "Kurulum paketi indiriliyor ve SHA-256 doğrulaması yapılıyor…";
       try {
-        var res = await bridge.request("ota.downloadAndVerify", {});
-        el.otaStatusText.textContent = (res && res.message) || "Güncelleme indirildi ve doğrulandı.";
-        showToast("Güncelleme doğrulandı.");
+        var rel = state.pendingOtaRelease;
+        var res = await bridge.request("ota.downloadAndVerify", {
+          downloadUrl: rel.downloadUrl,
+          sha256: rel.sha256 || "",
+          assetName: rel.assetName || "Owlwatch-Setup-x64.exe",
+          launch: true
+        });
+        el.otaStatusText.textContent = (res && res.message) || "Güncelleme doğrulandı ve kurulum sihirbazı başlatıldı.";
+        showToast("Güncelleme doğrulandı, kurulum başlatılıyor.");
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme doğrulanamadı.";
       } finally {
