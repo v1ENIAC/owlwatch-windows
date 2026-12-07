@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Owlwatch — Windows Masaüstü</title>
+  <link rel="stylesheet" href="css/owlwatch.css">
+  <script src="js/bridge.js" defer></script>
+  <script src="js/media.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <!-- Inline SVG Symbol Library (100% Offline, 0 CDN) -->
+  <svg class="svg-defs" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="owlwatch-logo" viewBox="0 0 64 64">
+        <rect x="3" y="3" width="58" height="58" rx="16" fill="#0c1829" stroke="#00d8ff" stroke-opacity="0.45" stroke-width="2"/>
+        <path d="M14 23C19 16 25 13 32 13C39 13 45 16 50 23" stroke="#00d8ff" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+        <path d="M13 24L22 17M51 24L42 17" stroke="#00d8ff" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="23.5" cy="33" r="8" fill="#060e1a" stroke="#e2f1ff" stroke-width="2.2"/>
+        <circle cx="40.5" cy="33" r="8" fill="#060e1a" stroke="#e2f1ff" stroke-width="2.2"/>
+        <circle cx="23.5" cy="33" r="3.4" fill="#00d8ff"/>
+        <circle cx="40.5" cy="33" r="3.4" fill="#00d8ff"/>
+        <circle cx="24.9" cy="31.5" r="1.2" fill="#ffffff"/>
+        <circle cx="41.9" cy="31.5" r="1.2" fill="#ffffff"/>
+        <path d="M28.5 43.5L32 49.5L35.5 43.5H28.5Z" fill="#5ef28c"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="win-window" id="win-window">
+    <!-- Custom Native Borderless Titlebar -->
+    <header class="win-titlebar" id="win-titlebar">
+      <div class="titlebar-brand" id="titlebar-drag">
+        <svg class="titlebar-logo" width="22" height="22" aria-hidden="true">
+          <use href="#owlwatch-logo"/>
+        </svg>
+        <span class="titlebar-name">Owlwatch</span>
+        <span class="titlebar-badge">Windows</span>
+      </div>
+
+      <div class="titlebar-actions">
+        <button type="button" class="titlebar-settings-btn" id="btn-open-settings" title="Ayarlar">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Ayarlar</span>
+        </button>
+
+        <div class="win-controls" aria-label="Pencere kontrolleri">
+          <button type="button" class="win-ctrl-btn" id="btn-win-min" title="Simge durumuna küçült" aria-label="Simge durumuna küçült">
+            <svg viewBox="0 0 12 12" width="11" height="11" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+              <line x1="1" y1="6" x2="11" y2="6"/>
+            </svg>
+          </button>
+          <button type="button" class="win-ctrl-btn" id="btn-win-max" title="Ekranı kapla" aria-label="Ekranı kapla">
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="9" height="9" rx="1"/>
+            </svg>
+          </button>
+          <button type="button" class="win-ctrl-btn win-ctrl-close" id="btn-win-close" title="Kapat" aria-label="Kapat">
+            <svg viewBox="0 0 12 12" width="11" height="11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="2" y1="2" x2="10" y2="10"/>
+              <line x1="10" y1="2" x2="2" y2="10"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Screen Container -->
+    <main class="app-stage">
+      <!-- 1. HOME SCREEN -->
+      <section class="screen screen-home is-active" id="screen-home" aria-label="Ana Ekran">
+        <div class="home-hero">
+          <svg class="home-logo" width="68" height="68" aria-hidden="true">
+            <use href="#owlwatch-logo"/>
+          </svg>
+          <h1>Owlwatch</h1>
+          <p class="home-subtitle">Ultra hafif, düşük gecikmeli kamera yayını ve canlı izleme istasyonu.</p>
+        </div>
+
+        <div class="role-grid">
+          <button type="button" class="role-card role-card-broadcast" id="btn-role-broadcast">
+            <div class="role-icon role-icon-cyan" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 7l-7 5 7 5V7z"/>
+                <rect x="1" y="5" width="15" height="14" rx="2"/>
+              </svg>
+            </div>
+            <div class="role-body">
+              <h2>Yayınla</h2>
+              <p>Bu Windows bilgisayarın kamerasını Bluetooth, Kapalı Devre LAN veya Uzaktan İzleme üzerinden paylaşın.</p>
+            </div>
+            <span class="role-cta">Kuruluma Geç →</span>
+          </button>
+
+          <button type="button" class="role-card role-card-viewer" id="btn-role-viewer">
+            <div class="role-icon role-icon-green" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </div>
+            <div class="role-body">
+              <h2>İzle</h2>
+              <p>Android veya Windows yayıncı cihazlarına bağlanın; canlı akışı, yarı-çift yönlü sesi ve telemetriyi yönetin.</p>
+            </div>
+            <span class="role-cta">Cihazlara Bağlan →</span>
+          </button>
+        </div>
+
+        <div class="home-footer-strip">
+          <span class="pill-info"><span class="pulse-dot pulse-green"></span> Yerel Ağ Hazır</span>
+          <span class="pill-info">UDP 41890 Keşif</span>
+          <span class="pill-info">ECDH + AES-128-GCM</span>
+        </div>
+      </section>
+
+      <!-- 2. BROADCASTER SETUP SCREEN -->
+      <section class="screen screen-setup" id="screen-broadcast-setup" hidden aria-label="Yayın Kurulumu">
+        <div class="screen-header">
+          <button type="button" class="btn-back" data-nav="home">← Ana Sayfa</button>
+          <div>
+            <h2>Yayınla — Kurulum</h2>
+            <p class="muted">Yayın modunu seçin, kamerayı belirleyin ve sıfır-önizlemeli gizli yayını başlatın.</p>
+          </div>
+        </div>
+
+        <div class="mode-tabs" role="tablist" aria-label="Yayın modları">
+          <button type="button" class="mode-tab is-active" data-bmode="lan" role="tab" aria-selected="true">Kapalı Devre</button>
+          <button type="button" class="mode-tab" data-bmode="remote" role="tab" aria-selected="false">Uzaktan İzleme</button>
+          <button type="button" class="mode-tab" data-bmode="bluetooth" role="tab" aria-selected="false">Bluetooth Modu</button>
+        </div>
+
+        <div class="setup-grid">
+          <div class="setup-card">
+            <div class="form-group">
+              <label for="broadcast-camera-select">Kamera Cihazı</label>
+              <select id="broadcast-camera-select" class="input-field">
+                <option value="">Varsayılan Kamera</option>
+              </select>
+            </div>
+
+            <!-- LAN & Remote PIN / Endpoint -->
+            <div id="broadcast-net-fields">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="broadcast-pin">Oturum PIN Kodu</label>
+                  <div class="input-with-btn">
+                    <input type="text" id="broadcast-pin" class="input-field mono" maxlength="8" value="482910" autocomplete="off">
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-pin">Yenile</button>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="broadcast-port">Port</label>
+                  <input type="number" id="broadcast-port" class="input-field mono" value="41891" min="1024" max="65535">
+                </div>
+              </div>
+
+              <div class="endpoint-box" id="broadcast-endpoint-box">
+                <div>
+                  <span class="endpoint-label" id="broadcast-endpoint-label">Yerel Ağ Adresi (LAN)</span>
+                  <strong class="endpoint-value mono" id="broadcast-ip-display">Tespit ediliyor…</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-endpoint">Kopyala</button>
+              </div>
+            </div>
+
+            <!-- Bluetooth Paired Devices (Broadcaster) -->
+            <div id="broadcast-bt-fields" hidden>
+              <div class="subhead-row">
+                <span class="field-title">Eşleştirilmiş Windows Bluetooth Cihazları</span>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-b">Yenile</button>
+              </div>
+              <div class="peer-list" id="broadcast-bt-list">
+                <div class="peer-empty">Bluetooth cihazları yükleniyor…</div>
+              </div>
+            </div>
+
+            <div class="setup-actions">
+              <button type="button" class="btn btn-primary btn-lg btn-block" id="btn-start-broadcast">
+                <span class="pulse-dot pulse-red"></span>
+                <span>Yayını Başlat (Siyah Ekran Modu)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Hidden TieneDiaga Panel Eşleştirme (Visible ONLY when remote mode + tieneDiagaUnlocked === true) -->
+          <div class="setup-card td-panel-card" id="td-panel-card" hidden>
+            <div class="td-panel-head">
+              <div>
+                <span class="td-kicker">Gelişmiş Panel Bağlantısı</span>
+                <h3>TieneDiaga Panel Eşleştirme</h3>
+              </div>
+              <span class="td-status-pill" id="td-status-pill">Bağlı Değil</span>
+            </div>
+            <p class="muted">
+              Üye panelinden (<code>/uyeler/owlwatch/</code>) aldığınız 6 haneli kodu girerek bu bilgisayarı
+              doğrudan TieneDiaga hesabınıza bağlayın.
+            </p>
+            <div class="form-group">
+              <label for="td-pair-code">6 Haneli Panel Eşleştirme Kodu</label>
+              <div class="input-with-btn">
+                <input type="text" id="td-pair-code" class="input-field mono" maxlength="6" placeholder="123456" autocomplete="off">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-td-claim">Eşleştir</button>
+              </div>
+            </div>
+            <div class="td-paired-info" id="td-paired-info" hidden>
+              <span id="td-paired-label">Panel bağlantısı aktif.</span>
+              <button type="button" class="btn btn-danger-outline btn-xs" id="btn-td-unpair">Eşleşmeyi Kaldır</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. ACTIVE BROADCAST SCREEN (PURE BLACK #000000, ZERO CAMERA PREVIEW) -->
+      <section class="screen screen-broadcast-active" id="screen-broadcast-active" hidden aria-label="Aktif Yayın">
+        <div class="blackout-panel">
+          <div class="blackout-status">
+            <span class="pulse-dot pulse-red"></span>
+            <span>YAYIN AKTİF · ÖNİZLEME KAPALI</span>
+          </div>
+
+          <div class="blackout-metrics">
+            <div class="metric-cell">
+              <span class="metric-label">Mod</span>
+              <strong id="bc-active-mode">Kapalı Devre</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Adres / PIN</span>
+              <strong class="mono" id="bc-active-endpoint">--</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Bağlı İzleyici</span>
+              <strong class="mono" id="bc-active-viewers">0</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Kare Hızı</span>
+              <strong class="mono" id="bc-active-fps">0 FPS</strong>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-danger btn-lg" id="btn-stop-broadcast">
+            Yayını Durdur
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. VIEWER SETUP SCREEN -->
+      <section class="screen screen-setup" id="screen-viewer-setup" hidden aria-label="İzleyici Kurulumu">
+        <div class="screen-header">
+          <button type="button" class="btn-back" data-nav="home">← Ana Sayfa</button>
+          <div>
+            <h2>İzle — Cihaz Bağlantısı</h2>
+            <p class="muted">Bağlantı modunu seçin ve hedef yayıncı cihaza bağlanın.</p>
+          </div>
+        </div>
+
+        <div class="mode-tabs" role="tablist" aria-label="İzleyici modları">
+          <button type="button" class="mode-tab is-active" data-vmode="lan" role="tab" aria-selected="true">Kapalı Devre</button>
+          <button type="button" class="mode-tab" data-vmode="remote" role="tab" aria-selected="false">Uzaktan İzleme</button>
+          <button type="button" class="mode-tab" data-vmode="bluetooth" role="tab" aria-selected="false">Bluetooth Modu</button>
+        </div>
+
+        <div class="setup-grid">
+          <!-- LAN Discovery -->
+          <div class="setup-card" id="viewer-lan-card">
+            <div class="subhead-row">
+              <div>
+                <h3>Yerel Ağdaki Yayıncılar (UDP 41890)</h3>
+                <p class="muted">Aynı ağdaki Owlwatch cihazları otomatik taranır.</p>
+              </div>
+              <span class="pill-info"><span class="pulse-dot pulse-cyan"></span> Taranıyor</span>
+            </div>
+            <div class="peer-list" id="viewer-lan-list">
+              <div class="peer-empty">Yerel ağda yayıncı cihaz aranıyor…</div>
+            </div>
+          </div>
+
+          <!-- Bluetooth Paired List -->
+          <div class="setup-card" id="viewer-bt-card" hidden>
+            <div class="subhead-row">
+              <div>
+                <h3>Eşleştirilmiş Bluetooth Cihazları</h3>
+                <p class="muted">İzlemek istediğiniz eşleştirilmiş cihazı seçin.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-v">Yenile</button>
+            </div>
+            <div class="peer-list" id="viewer-bt-list">
+              <div class="peer-empty">Bluetooth cihazları yükleniyor…</div>
+            </div>
+          </div>
+
+          <!-- Connection Form -->
+          <div class="setup-card">
+            <h3>Bağlantı Bilgileri</h3>
+            <div id="viewer-net-inputs">
+              <div class="form-group">
+                <label for="viewer-host">Hedef IP:Port</label>
+                <input type="text" id="viewer-host" class="input-field mono" placeholder="192.168.1.25:41891" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label for="viewer-pin">Oturum PIN Kodu</label>
+                <input type="text" id="viewer-pin" class="input-field mono" maxlength="8" placeholder="482910" autocomplete="off">
+              </div>
+            </div>
+
+            <div id="viewer-bt-selected" class="endpoint-box" hidden>
+              <div>
+                <span class="endpoint-label">Seçili Bluetooth Cihazı</span>
+                <strong class="endpoint-value" id="viewer-bt-name">Cihaz seçilmedi</strong>
+              </div>
+            </div>
+
+            <div class="setup-actions">
+              <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect">
+                Canlı İzlemeye Bağlan
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. LIVE VIEWER SCREEN -->
+      <section class="screen screen-viewer-live" id="screen-viewer-live" hidden aria-label="Canlı İzleme">
+        <div class="viewer-canvas-stage" id="viewer-stage">
+          <canvas id="viewer-canvas" width="1280" height="720" aria-label="Canlı kamera görüntüsü"></canvas>
+
+          <!-- Top Telemetry HUD -->
+          <div class="viewer-hud-top">
+            <div class="hud-left">
+              <span class="hud-pill hud-live"><span class="pulse-dot pulse-green"></span> <span id="hud-mode-label">Kapalı Devre</span></span>
+              <span class="hud-pill mono" id="hud-fps">0.0 FPS</span>
+              <span class="hud-pill mono" id="hud-res">--</span>
+            </div>
+            <div class="hud-right">
+              <span class="hud-pill hud-battery" id="hud-battery">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="7" width="18" height="10" rx="2"/>
+                  <line x1="22" y1="11" x2="22" y2="13"/>
+                </svg>
+                <span class="mono" id="hud-battery-val">--%</span>
+                <span id="hud-charging-icon" hidden aria-label="Şarj oluyor">⚡</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- Half-Duplex Active Mic Banner -->
+          <div class="mic-banner" id="mic-banner" hidden role="status" aria-live="polite">
+            <span class="pulse-dot pulse-red"></span>
+            <span>Mikrofon Aktif — Yankıyı önlemek için kulaklık geçici olarak susturuldu</span>
+          </div>
+
+          <!-- Connecting / Waiting Overlay -->
+          <div class="viewer-waiting" id="viewer-waiting">
+            <div class="spinner" aria-hidden="true"></div>
+            <h3 id="viewer-waiting-title">Bağlanılıyor…</h3>
+            <p id="viewer-waiting-sub">İlk kamera karesi bekleniyor.</p>
+          </div>
+
+          <!-- 6-Button Glass Dock (+ Bluetooth-only SD/HD Button) -->
+          <div class="glass-dock" role="toolbar" aria-label="Canlı izleme kontrolleri">
+            <button type="button" class="dock-btn is-active" id="dock-audio" aria-pressed="true" title="Kulaklık Dinleme">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
+                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+              </svg>
+              <span>Kulaklık</span>
+            </button>
+
+            <button type="button" class="dock-btn" id="dock-mic" aria-pressed="false" title="Mikrofon (Yarı-Çift Yönlü)">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+                <line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+              <span>Mikrofon</span>
+            </button>
+
+            <button type="button" class="dock-btn" id="dock-flash" aria-pressed="false" title="Uzaktan Flaş">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              <span>Flaş</span>
+            </button>
+
+            <!-- Bluetooth-ONLY SD/HD Quality Toggle -->
+            <button type="button" class="dock-btn dock-btn-bt-quality" id="dock-bt-quality" hidden title="Bluetooth Kalite (SD / HD)">
+              <span class="mono" id="dock-bt-quality-label">SD</span>
+              <span>Kalite</span>
+            </button>
+
+            <button type="button" class="dock-btn" id="dock-rotate" title="90° Döndür">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+              <span id="dock-rotate-label">0°</span>
+            </button>
+
+            <button type="button" class="dock-btn" id="dock-fullscreen" title="Tam Ekran">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 3 21 3 21 9"/>
+                <polyline points="9 21 3 21 3 15"/>
+                <line x1="21" y1="3" x2="14" y2="10"/>
+                <line x1="3" y1="21" x2="10" y2="14"/>
+              </svg>
+              <span>Tam Ekran</span>
+            </button>
+
+            <button type="button" class="dock-btn dock-btn-danger" id="dock-disconnect" title="Bağlantıyı Kes">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+              <span>Kes</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop" id="settings-modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="settings-title">Ayarlar</h2>
+          <button type="button" class="modal-close" id="btn-close-settings" aria-label="Ayarları kapat">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="settings-section">
+            <h3>Ses Aygıtları</h3>
+            <div class="form-group">
+              <label for="set-mic-select">Mikrofon</label>
+              <select id="set-mic-select" class="input-field">
+                <option value="">Sistem Varsayılanı</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-speaker-select">Hoparlör / Kulaklık</label>
+              <select id="set-speaker-select" class="input-field">
+                <option value="">Sistem Varsayılanı</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3>Sistem Tercihleri</h3>
+            <label class="toggle-row">
+              <span>Windows ile Başlat</span>
+              <input type="checkbox" class="toggle-input" id="set-start-windows">
+              <span class="toggle-slider" aria-hidden="true"></span>
+            </label>
+            <label class="toggle-row">
+              <span>Kapatıldığında Sistem Tepsisine Küçült</span>
+              <input type="checkbox" class="toggle-input" id="set-minimize-tray">
+              <span class="toggle-slider" aria-hidden="true"></span>
+            </label>
+            <label class="toggle-row">
+              <span>Donanım Hızlandırma (GPU)</span>
+              <input type="checkbox" class="toggle-input" id="set-hw-accel" checked>
+              <span class="toggle-slider" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <!-- Hidden 20-Tap Unlock Card (Directly ABOVE Güncellemeleri Denetle) -->
+          <div class="settings-section">
+            <div class="about-card" id="about-app-card" role="button" tabindex="0" aria-label="Uygulama Bilgisi">
+              <div class="about-card-head">
+                <h3>Uygulama Bilgisi</h3>
+                <span class="about-badge mono">v1.0.0</span>
+              </div>
+              <div class="about-rows">
+                <p>Güncel Sürüm: <strong>v1.0.0 (Windows x64)</strong></p>
+                <p>Üretici: <strong>Project TieneDiaga</strong></p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs about-hide-btn" id="btn-hide-td-panel" hidden>
+                Panel Bağlantısını Gizle
+              </button>
+            </div>
+          </div>
+
+          <!-- OTA Updates Box -->
+          <div class="settings-section ota-box">
+            <div class="ota-head">
+              <div>
+                <h3>Güncellemeleri Denetle</h3>
+                <p class="muted" id="ota-status-text">GitHub Releases üzerinden imzalı sürüm kontrolü.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-ota-check">Denetle</button>
+            </div>
+            <div class="ota-action-row" id="ota-download-row" hidden>
+              <span class="mono" id="ota-latest-ver"></span>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ota-download">İndir ve Doğrula</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Global Toast -->
+    <div class="app-toast" id="app-toast" role="status" aria-live="polite" hidden></div>
+  </div>
+</body>
+</html>

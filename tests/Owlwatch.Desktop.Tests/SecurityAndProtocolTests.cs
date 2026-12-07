@@ -1,0 +1,166 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using Owlwatch.Desktop.Security;
+using Owlwatch.Desktop.Services;
+using Xunit;
+
+namespace Owlwatch.Desktop.Tests;
+
+public sealed class SecurityAndProtocolTests
+{
+    [Theory]
+    [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
+    [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.0.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
+    [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
+    [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
+    public void HostAllowlistValidator_Accepts_AllowedHttpsUrls(string url)
+    {
+        Uri uri = HostAllowlistValidator.RequireAllowedHttpsUri(url);
+        Assert.Equal("https", uri.Scheme);
+    }
+
+    [Theory]
+    [InlineData("http://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
+    [InlineData("https://evil.example.com/payload.exe")]
+    [InlineData("file:///C:/Windows/System32/cmd.exe")]
+    [InlineData("")]
+    public void HostAllowlistValidator_Rejects_DisallowedOrInsecureUrls(string url)
+    {
+        Assert.False(HostAllowlistValidator.IsAllowedHttpsUrl(url));
+    }
+
+    [Fact]
+    public void PinValidator_Enforces_FourToSixDigits_And_ConstantTimeMatch()
+    {
+        Assert.True(PinValidator.IsValidFormat("1234"));
+        Assert.True(PinValidator.IsValidFormat("482910"));
+        Assert.False(PinValidator.IsValidFormat("123"));
+        Assert.False(PinValidator.IsValidFormat("1234567"));
+        Assert.False(PinValidator.IsValidFormat("12ab"));
+
+        Assert.True(PinValidator.VerifyConstantTime("482910", "482910"));
+        Assert.False(PinValidator.VerifyConstantTime("482910", "482911"));
+        Assert.False(PinValidator.VerifyConstantTime("4829", "482910"));
+    }
+
+    [Fact]
+    public void DpapiTokenStore_RoundTrips_EncryptedCredentials_And_Clears()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"owlwatch-test-{Guid.NewGuid():N}.dat");
+        try
+        {
+            var store = new DpapiTokenStore(tempPath);
+            Assert.Null(store.Load());
+
+            var creds = new StoredDeviceCredentials("dev_12345678", "Test PC", "owd_superSecretTokenValue1234567890");
+            store.Save(creds);
+
+            byte[] rawFile = File.ReadAllBytes(tempPath);
+            string rawText = Encoding.UTF8.GetString(rawFile);
+            Assert.DoesNotContain("owd_superSecretTokenValue1234567890", rawText, StringComparison.Ordinal);
+
+            StoredDeviceCredentials? loaded = store.Load();
+            Assert.NotNull(loaded);
+            Assert.Equal(creds.DeviceId, loaded!.DeviceId);
+            Assert.Equal(creds.DeviceName, loaded.DeviceName);
+            Assert.Equal(creds.Token, loaded.Token);
+
+            store.Clear();
+            Assert.Null(store.Load());
+            Assert.False(File.Exists(tempPath));
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void LanDiscoveryPacket_Serializes_And_Parses_ValidAnnouncement()
+    {
+        byte[] datagram = LanDiscoveryService.SerializeAnnouncement("pc-01", "Atölye PC", 41890, "local");
+        var peer = LanDiscoveryService.TryParseAnnouncement(datagram, "192.168.1.42", 1700000000000L);
+
+        Assert.NotNull(peer);
+        Assert.Equal("pc-01", peer!.Id);
+        Assert.Equal("Atölye PC", peer.Name);
+        Assert.Equal("192.168.1.42", peer.Ip);
+        Assert.Equal(41890, peer.Port);
+
+        Assert.Null(LanDiscoveryService.TryParseAnnouncement(Encoding.UTF8.GetBytes("{\"magic\":\"WRONG\"}"), "192.168.1.42", 1));
+    }
+
+    [Fact]
+    public void TieneDiagaRelayProtocol_Builds_ProxySafeHeaders_And_Parses_Commands()
+    {
+        var uri = new Uri("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame");
+        byte[] fakeJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+
+        using var req = TieneDiagaRelayService.BuildFramePushRequest(
+            uri,
+            "owd_testToken1234567890",
+            fakeJpeg,
+            clientSeq: 17,
+            battery: 88,
+            charging: true,
+            tempC: 36.5,
+            flashOn: true,
+            mode: "hd");
+
+        Assert.Equal("owd_testToken1234567890", req.Headers.GetValues("X-Owl-Token").Single());
+        Assert.Equal("Bearer", req.Headers.Authorization?.Scheme);
+        Assert.Equal("owd_testToken1234567890", req.Headers.Authorization?.Parameter);
+        Assert.Equal("17", req.Headers.GetValues("X-Owl-Client-Seq").Single());
+
+        const string respJson = """
+            {"ok":true,"seq":99,"commands":[{"type":"flash","enabled":true,"ts":123},{"type":"quality","preset":"fhd","ts":124},{"type":"unknown"}]}
+            """;
+        var parsed = TieneDiagaRelayService.ParseFramePushResponse(respJson, rttMs: 42);
+        Assert.Equal(99, parsed.Seq);
+        Assert.Equal(42, parsed.RttMs);
+        Assert.Equal(2, parsed.Commands.Count);
+        Assert.Equal("flash", parsed.Commands[0].Type);
+        Assert.True(parsed.Commands[0].Enabled);
+        Assert.Equal("quality", parsed.Commands[1].Type);
+        Assert.Equal("fhd", parsed.Commands[1].Preset);
+    }
+
+    [Fact]
+    public async Task GitHubOtaVerification_ChecksSemVer_And_DeletesOnSha256Mismatch()
+    {
+        Assert.True(GitHubOtaService.IsNewerVersion("1.0.0", "v1.0.1"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.0.0", "v1.0.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.2.0", "v1.1.9"));
+
+        byte[] payload = Encoding.UTF8.GetBytes("simulated-owlwatch-windows-exe-binary");
+        string expectedHash = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        string sums = $"{expectedHash}  Owlwatch-Windows-x64.exe\n";
+        Assert.Equal(expectedHash, GitHubOtaService.ParseSha256ForAsset(sums, "Owlwatch-Windows-x64.exe"));
+
+        string tempExe = Path.Combine(Path.GetTempPath(), $"owlwatch-ota-{Guid.NewGuid():N}.exe");
+        try
+        {
+            using (var okStream = new MemoryStream(payload))
+            {
+                bool ok = await GitHubOtaService.StreamAndVerifySha256Async(okStream, tempExe, expectedHash);
+                Assert.True(ok);
+                Assert.True(File.Exists(tempExe));
+            }
+
+            string wrongHash = new string('f', 64);
+            using (var badStream = new MemoryStream(payload))
+            {
+                bool bad = await GitHubOtaService.StreamAndVerifySha256Async(badStream, tempExe, wrongHash);
+                Assert.False(bad);
+                Assert.False(File.Exists(tempExe));
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempExe)) File.Delete(tempExe);
+        }
+    }
+}

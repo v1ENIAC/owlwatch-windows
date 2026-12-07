@@ -1,0 +1,122 @@
+name: Build & Release Owlwatch Windows
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    name: Test & Publish Win-x64 Single-File EXE
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Resolve version metadata
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          $tag = ""
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+          } elseif ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME.Trim()
+          }
+          $ver = if ($tag -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "1.0.0" }
+          "tag_name=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Restore & run xUnit tests
+        shell: pwsh
+        run: |
+          dotnet restore Owlwatch.Windows.sln
+          dotnet test Owlwatch.Windows.sln -c Release --no-restore --verbosity normal
+
+      - name: Publish single-file self-contained win-x64 EXE
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP "owlwatch-publish"
+          $assetsDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          New-Item -ItemType Directory -Force -Path $outDir, $assetsDir | Out-Null
+
+          dotnet publish src/Owlwatch.Desktop/Owlwatch.Desktop.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version=$env:APP_VERSION `
+            -o $outDir
+
+          $builtExe = Join-Path $outDir "Owlwatch.exe"
+          if (-not (Test-Path $builtExe)) {
+            throw "Expected single-file executable not found: $builtExe"
+          }
+
+          $finalExe = Join-Path $assetsDir "Owlwatch-Windows-x64.exe"
+          Copy-Item -Path $builtExe -Destination $finalExe -Force
+
+          $hash = (Get-FileHash -Path $finalExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $finalExe).Length
+
+          "$hash  Owlwatch-Windows-x64.exe" | Set-Content -Path (Join-Path $assetsDir "SHA256SUMS.txt") -Encoding ascii
+
+          $manifest = [ordered]@{
+            appId      = "tr.net.projecttienediagadv.owlwatch.windows"
+            version    = $env:APP_VERSION
+            tagName    = "v$($env:APP_VERSION)"
+            arch       = "win-x64"
+            fileName   = "Owlwatch-Windows-x64.exe"
+            sha256     = $hash
+            sizeBytes  = $size
+            releasedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $assetsDir "release-manifest-windows.json") -Encoding utf8
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: owlwatch-windows-x64
+          path: |
+            ${{ runner.temp }}/release-assets/Owlwatch-Windows-x64.exe
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/release-manifest-windows.json
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: Owlwatch Windows ${{ steps.meta.outputs.tag_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            ${{ runner.temp }}/release-assets/Owlwatch-Windows-x64.exe
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/release-manifest-windows.json
