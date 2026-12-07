@@ -65,6 +65,112 @@ public sealed class SettingsService
         return sanitized;
     }
 
+    public AppSettings SetTieneDiagaUnlocked(bool unlocked)
+    {
+        AppSettings current = Get();
+        current.TieneDiagaUnlocked = unlocked;
+        return Save(current);
+    }
+
+    public List<ConnectionHistoryEntry> ListHistory(string? modeFilter = null)
+    {
+        AppSettings current = Get();
+        if (string.IsNullOrWhiteSpace(modeFilter))
+        {
+            return current.ConnectionHistory;
+        }
+
+        string norm = NormalizeHistoryMode(modeFilter);
+        return current.ConnectionHistory
+            .Where(h => string.Equals(h.Mode, norm, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    public List<ConnectionHistoryEntry> UpsertHistory(ConnectionHistoryEntry incoming)
+    {
+        ConnectionHistoryEntry clean = incoming.Sanitize();
+        clean.LastUsedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        AppSettings current = Get();
+        List<ConnectionHistoryEntry> list = current.ConnectionHistory;
+
+        string matchKey = clean.Mode == "bluetooth"
+            ? (!string.IsNullOrWhiteSpace(clean.BtAddress) ? clean.BtAddress : clean.BtName)
+            : clean.Endpoint;
+
+        if (!string.IsNullOrWhiteSpace(matchKey))
+        {
+            list.RemoveAll(existing =>
+            {
+                if (!string.Equals(existing.Mode, clean.Mode, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+                string existingKey = existing.Mode == "bluetooth"
+                    ? (!string.IsNullOrWhiteSpace(existing.BtAddress) ? existing.BtAddress : existing.BtName)
+                    : existing.Endpoint;
+                return string.Equals(existingKey, matchKey, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        list.Insert(0, clean);
+
+        // Enforce max 10 entries per mode, then max 30 total.
+        var perModeCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var trimmed = new List<ConnectionHistoryEntry>(AppSettings.MaxConnectionHistoryEntries);
+        foreach (ConnectionHistoryEntry item in list)
+        {
+            int count = perModeCount.TryGetValue(item.Mode, out int c) ? c : 0;
+            if (count >= AppSettings.MaxConnectionHistoryPerMode)
+            {
+                continue;
+            }
+            perModeCount[item.Mode] = count + 1;
+            trimmed.Add(item);
+            if (trimmed.Count >= AppSettings.MaxConnectionHistoryEntries)
+            {
+                break;
+            }
+        }
+
+        current.ConnectionHistory = trimmed;
+        AppSettings saved = Save(current);
+        return saved.ConnectionHistory;
+    }
+
+    public List<ConnectionHistoryEntry> RemoveHistory(string id)
+    {
+        AppSettings current = Get();
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            current.ConnectionHistory.RemoveAll(h => string.Equals(h.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+        AppSettings saved = Save(current);
+        return saved.ConnectionHistory;
+    }
+
+    public List<ConnectionHistoryEntry> ClearHistory(string? modeFilter = null)
+    {
+        AppSettings current = Get();
+        if (string.IsNullOrWhiteSpace(modeFilter))
+        {
+            current.ConnectionHistory.Clear();
+        }
+        else
+        {
+            string norm = NormalizeHistoryMode(modeFilter);
+            current.ConnectionHistory.RemoveAll(h => string.Equals(h.Mode, norm, StringComparison.OrdinalIgnoreCase));
+        }
+        AppSettings saved = Save(current);
+        return saved.ConnectionHistory;
+    }
+
+    private static string NormalizeHistoryMode(string raw)
+    {
+        string m = raw.Trim().ToLowerInvariant();
+        return m == "local" ? "lan" : m;
+    }
+
     public string SetCustomBackgroundPath(string savedFilePath)
     {
         AppSettings updated = Get();

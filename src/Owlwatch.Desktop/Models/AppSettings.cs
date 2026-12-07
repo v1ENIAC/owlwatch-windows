@@ -2,8 +2,64 @@ using System.Text.Json.Serialization;
 
 namespace Owlwatch.Desktop.Models;
 
+public sealed class ConnectionHistoryEntry
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "lan";
+
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = "";
+
+    [JsonPropertyName("endpoint")]
+    public string Endpoint { get; set; } = "";
+
+    [JsonPropertyName("pin")]
+    public string Pin { get; set; } = "";
+
+    [JsonPropertyName("btAddress")]
+    public string BtAddress { get; set; } = "";
+
+    [JsonPropertyName("btName")]
+    public string BtName { get; set; } = "";
+
+    [JsonPropertyName("lastUsedMs")]
+    public long LastUsedMs { get; set; }
+
+    public ConnectionHistoryEntry Sanitize()
+    {
+        string normalizedMode = (Mode ?? "lan").Trim().ToLowerInvariant();
+        if (normalizedMode is "local") normalizedMode = "lan";
+        if (normalizedMode is not ("lan" or "remote" or "bluetooth"))
+        {
+            normalizedMode = "lan";
+        }
+
+        string id = string.IsNullOrWhiteSpace(Id)
+            ? Guid.NewGuid().ToString("N")[..12]
+            : Id.Trim();
+
+        return new ConnectionHistoryEntry
+        {
+            Id = id,
+            Mode = normalizedMode,
+            Label = (Label ?? "").Trim(),
+            Endpoint = (Endpoint ?? "").Trim(),
+            Pin = (Pin ?? "").Trim(),
+            BtAddress = (BtAddress ?? "").Trim(),
+            BtName = (BtName ?? "").Trim(),
+            LastUsedMs = LastUsedMs > 0 ? LastUsedMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+    }
+}
+
 public sealed class AppSettings
 {
+    public const int MaxConnectionHistoryEntries = 30;
+    public const int MaxConnectionHistoryPerMode = 10;
+
     [JsonPropertyName("deviceRole")]
     public string DeviceRole { get; set; } = "both";
 
@@ -40,6 +96,24 @@ public sealed class AppSettings
     [JsonPropertyName("tieneDiagaOrigin")]
     public string TieneDiagaOrigin { get; set; } = "https://projecttienediagadv.net.tr";
 
+    [JsonPropertyName("pinLocalSettings")]
+    public bool PinLocalSettings { get; set; } = false;
+
+    [JsonPropertyName("pinnedLocalPin")]
+    public string PinnedLocalPin { get; set; } = "";
+
+    [JsonPropertyName("pinRemoteSettings")]
+    public bool PinRemoteSettings { get; set; } = false;
+
+    [JsonPropertyName("pinnedRemotePin")]
+    public string PinnedRemotePin { get; set; } = "";
+
+    [JsonPropertyName("pinnedRemoteEndpoint")]
+    public string PinnedRemoteEndpoint { get; set; } = "";
+
+    [JsonPropertyName("connectionHistory")]
+    public List<ConnectionHistoryEntry> ConnectionHistory { get; set; } = [];
+
     public AppSettings Sanitize()
     {
         string rawRole = !string.IsNullOrWhiteSpace(DeviceRole)
@@ -63,6 +137,13 @@ public sealed class AppSettings
             ? "https://projecttienediagadv.net.tr"
             : TieneDiagaOrigin.Trim().TrimEnd('/');
 
+        var cleanHistory = (ConnectionHistory ?? [])
+            .Where(e => e is not null)
+            .Select(e => e.Sanitize())
+            .OrderByDescending(e => e.LastUsedMs)
+            .Take(MaxConnectionHistoryEntries)
+            .ToList();
+
         return new AppSettings
         {
             DeviceRole = role,
@@ -76,7 +157,13 @@ public sealed class AppSettings
             HardwareAcceleration = HardwareAcceleration,
             AutoCheckUpdates = AutoCheckUpdates,
             LanPort = port,
-            TieneDiagaOrigin = origin
+            TieneDiagaOrigin = origin,
+            PinLocalSettings = PinLocalSettings,
+            PinnedLocalPin = (PinnedLocalPin ?? "").Trim(),
+            PinRemoteSettings = PinRemoteSettings,
+            PinnedRemotePin = (PinnedRemotePin ?? "").Trim(),
+            PinnedRemoteEndpoint = (PinnedRemoteEndpoint ?? "").Trim(),
+            ConnectionHistory = cleanHistory
         };
     }
 }

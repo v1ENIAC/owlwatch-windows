@@ -1,4 +1,4 @@
-/* Owlwatch Windows Desktop (.exe) v1.1.0 — 100% Offline, Zero CDN */
+/* Owlwatch Windows Desktop (.exe) v1.4.0 — 100% Offline, Zero CDN */
 [hidden] {
   display: none !important;
 }
@@ -382,7 +382,7 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 960px;
+  max-width: 1020px;
   margin-inline: auto;
   width: 100%;
 }
@@ -452,8 +452,15 @@ select:focus-visible,
   align-items: start;
 }
 
-.setup-grid-single {
-  grid-template-columns: minmax(0, 560px);
+.setup-grid-two-col {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  align-items: start;
+}
+
+.setup-col-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .setup-card {
@@ -475,6 +482,20 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.header-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-plus {
+  min-width: 28px;
+  padding: 4px 9px;
+  font-size: 1rem;
+  line-height: 1;
+  font-weight: 700;
 }
 
 .form-group {
@@ -546,11 +567,12 @@ select:focus-visible,
   gap: 10px;
 }
 
-.peer-list {
+.peer-list,
+.history-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 230px;
+  max-height: 310px;
   overflow-y: auto;
 }
 
@@ -577,6 +599,71 @@ select:focus-visible,
 .peer-item.is-selected {
   border-color: var(--cyan);
   background: var(--cyan-soft);
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 4px 6px 4px 4px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.history-row:hover {
+  background: var(--card-hover);
+  border-color: var(--border-strong);
+}
+
+.history-row-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 6px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-row-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-row-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-del-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.history-del-btn:hover {
+  background: var(--red-soft);
+  border-color: rgba(255, 59, 92, 0.45);
+  color: #ff8ea1;
 }
 
 .peer-sub {
@@ -978,7 +1065,7 @@ select:focus-visible,
   color: #ffffff;
 }
 
-/* Settings Modal */
+/* Modals */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -991,6 +1078,10 @@ select:focus-visible,
   padding: 20px;
 }
 
+.modal-backdrop-top {
+  z-index: 70;
+}
+
 .modal-card {
   width: min(100%, 520px);
   max-height: 86vh;
@@ -1001,6 +1092,10 @@ select:focus-visible,
   border-radius: 16px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
   overflow: hidden;
+}
+
+.modal-card-sm {
+  width: min(100%, 400px);
 }
 
 .modal-head {
@@ -1037,6 +1132,12 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.modal-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .settings-section {
@@ -1114,6 +1215,11 @@ select:focus-visible,
   cursor: pointer;
 }
 
+.toggle-row-compact {
+  padding: 8px 12px;
+  font-size: 0.82rem;
+}
+
 .toggle-input {
   position: absolute;
   opacity: 0;
@@ -1154,7 +1260,7 @@ select:focus-visible,
   background: var(--cyan);
 }
 
-/* About App Card (Hidden 20-Tap Unlock) */
+/* About App Card (Hidden 30-Tap Unlock) */
 .about-card {
   padding: 14px;
   border-radius: var(--radius-sm);
@@ -1250,7 +1356,11 @@ select:focus-visible,
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 780px) {
+  .setup-grid-two-col {
+    grid-template-columns: 1fr;
+  }
+
   .screen {
     padding: 18px;
   }

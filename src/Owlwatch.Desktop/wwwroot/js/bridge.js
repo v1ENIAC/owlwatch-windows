@@ -1,6 +1,9 @@
 "use strict";
 
 (function (global) {
+  var MASTER_PW_SHA256 = "63b0605b31cfec97ac7eb1526025fad8db81183549ac0d79a36cfdda88a6e3b2";
+  var HISTORY_STORAGE_KEY = "owlwatch_v140_history";
+
   var hasNativeBridge = Boolean(
     global.chrome &&
     global.chrome.webview &&
@@ -20,9 +23,42 @@
     speakerDeviceId: "",
     deviceRole: "both",
     customBackgroundDataUrl: "",
+    pinLocalSettings: false,
+    pinnedLocalPin: "",
+    pinRemoteSettings: false,
+    pinnedRemotePin: "",
+    pinnedRemoteEndpoint: "",
     tieneDiagaUnlocked: false
   };
   var mockTdPaired = false;
+
+  function loadLocalHistory() {
+    try {
+      var raw = global.localStorage.getItem(HISTORY_STORAGE_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveLocalHistory(items) {
+    try {
+      global.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(items));
+    } catch (_) {}
+  }
+
+  async function sha256Hex(text) {
+    if (!global.crypto || !global.crypto.subtle) return "";
+    var data = new TextEncoder().encode(String(text || ""));
+    var hashBuf = await global.crypto.subtle.digest("SHA-256", data);
+    var bytes = new Uint8Array(hashBuf);
+    var hex = "";
+    for (var i = 0; i < bytes.length; i += 1) {
+      hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    return hex;
+  }
 
   function emit(eventType, payload) {
     var set = listeners.get(eventType);
@@ -69,26 +105,55 @@
     });
   }
 
-  function mockResponse(type, payload) {
+  async function mockResponse(type, payload) {
+    var p = payload || {};
     switch (type) {
       case "settings.get":
         return Object.assign({}, mockSettings);
       case "settings.save":
-        mockSettings = Object.assign({}, mockSettings, payload || {});
+        mockSettings = Object.assign({}, mockSettings, p);
         return Object.assign({}, mockSettings);
       case "settings.pickBackground":
         return { cancelled: true, customBackgroundDataUrl: mockSettings.customBackgroundDataUrl };
       case "settings.resetBackground":
         mockSettings.customBackgroundDataUrl = "";
         return { customBackgroundDataUrl: "" };
+      case "settings.verifyMasterPassword": {
+        var digest = await sha256Hex(p.password || "");
+        var matched = digest === MASTER_PW_SHA256;
+        if (matched) mockSettings.tieneDiagaUnlocked = true;
+        return { valid: matched, ok: matched };
+      }
+      case "history.list": {
+        var all = loadLocalHistory();
+        var filtered = p.mode ? all.filter(function (item) { return item.mode === p.mode; }) : all;
+        return { items: filtered };
+      }
+      case "history.save": {
+        var list = loadLocalHistory();
+        var id = p.id || (p.mode + ":" + (p.endpoint || p.address || Date.now()));
+        var next = list.filter(function (item) { return item.id !== id; });
+        next.unshift(Object.assign({}, p, { id: id, lastConnectedAt: p.lastConnectedAt || Date.now() }));
+        if (next.length > 50) next = next.slice(0, 50);
+        saveLocalHistory(next);
+        return { ok: true, id: id };
+      }
+      case "history.remove": {
+        var rem = loadLocalHistory().filter(function (item) { return item.id !== p.id; });
+        saveLocalHistory(rem);
+        return { ok: true };
+      }
+      case "history.clear": {
+        var kept = p.mode ? loadLocalHistory().filter(function (item) { return item.mode !== p.mode; }) : [];
+        saveLocalHistory(kept);
+        return { ok: true };
+      }
       case "lan.getLocalIp":
-        return { ip: "192.168.1.42", port: 41890 };
+        return { ip: "127.0.0.1", port: 41890 };
       case "bt.listPaired":
-        return {
-          devices: [
-            { id: "BT-DEMO-01", name: "Önizleme Android Cihazı", address: "AA:BB:CC:11:22:33", connected: false }
-          ]
-        };
+        return { devices: [] };
+      case "bt.openPairingSettings":
+        return { opened: true };
       case "tienediaga.status":
         return { paired: mockTdPaired, deviceLabel: mockTdPaired ? "Windows Masaüstü" : "" };
       case "tienediaga.pairClaim":
@@ -98,7 +163,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.1.0", latestVersion: "1.1.0", updateAvailable: false };
+        return { currentVersion: "1.4.0", latestVersion: "1.4.0", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:
@@ -108,10 +173,10 @@
 
   function request(type, payload, timeoutMs) {
     if (!hasNativeBridge) {
-      return new Promise(function (resolve) {
+      return new Promise(function (resolve, reject) {
         setTimeout(function () {
-          resolve(mockResponse(type, payload));
-        }, 40);
+          Promise.resolve(mockResponse(type, payload)).then(resolve, reject);
+        }, 30);
       });
     }
 

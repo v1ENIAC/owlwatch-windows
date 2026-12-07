@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using Owlwatch.Desktop.Models;
 using Owlwatch.Desktop.Security;
 using Owlwatch.Desktop.Services;
 using Xunit;
@@ -12,8 +13,8 @@ public sealed class SecurityAndProtocolTests
     [Theory]
     [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
     [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Setup-x64.exe")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Setup-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Windows-x64.exe")]
     [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
@@ -45,6 +46,66 @@ public sealed class SecurityAndProtocolTests
         Assert.True(PinValidator.VerifyConstantTime("482910", "482910"));
         Assert.False(PinValidator.VerifyConstantTime("482910", "482911"));
         Assert.False(PinValidator.VerifyConstantTime("4829", "482910"));
+    }
+
+    [Fact]
+    public void MasterPasswordValidator_Verifies_ConstantTimeSha256_And_Rejects_Invalid()
+    {
+        Assert.Equal(64, MasterPasswordValidator.TargetSha256Hex.Length);
+        Assert.False(MasterPasswordValidator.Verify(null));
+        Assert.False(MasterPasswordValidator.Verify(""));
+        Assert.False(MasterPasswordValidator.Verify("   "));
+        Assert.False(MasterPasswordValidator.Verify("wrong-password-123"));
+
+        string knownHash = MasterPasswordValidator.ComputeSha256Hex("OwlwatchTestPass!2026");
+        Assert.True(MasterPasswordValidator.VerifyAgainstHash("OwlwatchTestPass!2026", knownHash));
+        Assert.True(MasterPasswordValidator.VerifyAgainstHash("  OwlwatchTestPass!2026  ", knownHash));
+        Assert.False(MasterPasswordValidator.VerifyAgainstHash("owlwatchtestpass!2026", knownHash));
+        Assert.False(MasterPasswordValidator.VerifyAgainstHash("wrong", knownHash));
+    }
+
+    [Fact]
+    public void SettingsService_ConnectionHistory_Upserts_Deduplicates_And_CapsPerMode()
+    {
+        string tempSettings = Path.Combine(Path.GetTempPath(), $"owlwatch-settings-{Guid.NewGuid():N}.json");
+        try
+        {
+            var svc = new SettingsService(tempSettings);
+            for (int i = 1; i <= 12; i++)
+            {
+                svc.UpsertHistory(new ConnectionHistoryEntry
+                {
+                    Mode = "lan",
+                    Label = $"Camera {i}",
+                    Endpoint = $"192.168.1.{10 + i}:41890",
+                    Pin = "482910"
+                });
+            }
+
+            List<ConnectionHistoryEntry> lanItems = svc.ListHistory("lan");
+            Assert.Equal(AppSettings.MaxConnectionHistoryPerMode, lanItems.Count);
+            Assert.Equal("192.168.1.22:41890", lanItems[0].Endpoint);
+
+            // Upserting an existing endpoint moves it to top without duplicating.
+            svc.UpsertHistory(new ConnectionHistoryEntry
+            {
+                Mode = "lan",
+                Label = "Camera 5 Updated",
+                Endpoint = "192.168.1.15:41890",
+                Pin = "999999"
+            });
+            lanItems = svc.ListHistory("lan");
+            Assert.Equal(AppSettings.MaxConnectionHistoryPerMode, lanItems.Count);
+            Assert.Equal("192.168.1.15:41890", lanItems[0].Endpoint);
+            Assert.Equal("999999", lanItems[0].Pin);
+
+            svc.ClearHistory("lan");
+            Assert.Empty(svc.ListHistory("lan"));
+        }
+        finally
+        {
+            if (File.Exists(tempSettings)) File.Delete(tempSettings);
+        }
     }
 
     [Fact]
@@ -157,13 +218,13 @@ public sealed class SecurityAndProtocolTests
     [Fact]
     public async Task GitHubOtaVerification_ChecksSemVer_PrefersSetupInstaller_And_DeletesOnSha256Mismatch()
     {
-        Assert.True(GitHubOtaService.IsNewerVersion("1.2.0", "v1.3.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.3.0", "v1.3.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.3.0", "v1.2.9"));
+        Assert.True(GitHubOtaService.IsNewerVersion("1.3.0", "v1.4.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.4.0", "v1.4.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.4.0", "v1.3.9"));
 
         var preferred = GitHubOtaService.SelectPreferredExeAsset([
-            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Windows-x64.exe", 55_000_000),
-            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.3.0/Owlwatch-Setup-x64.exe", 52_000_000)
+            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Windows-x64.exe", 55_000_000),
+            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.4.0/Owlwatch-Setup-x64.exe", 52_000_000)
         ]);
         Assert.NotNull(preferred);
         Assert.Equal("Owlwatch-Setup-x64.exe", preferred!.Name);

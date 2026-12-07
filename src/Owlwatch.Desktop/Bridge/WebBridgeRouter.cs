@@ -18,7 +18,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.3.0";
+    public const string AppVersion = "1.4.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -162,6 +162,32 @@ public sealed class WebBridgeRouter : IDisposable
                     incoming.CustomBackgroundPath = existing.CustomBackgroundPath;
                 }
 
+                if (!HasProperty(payload, "connectionHistory"))
+                {
+                    incoming.ConnectionHistory = existing.ConnectionHistory;
+                }
+
+                if (!HasProperty(payload, "pinLocalSettings"))
+                {
+                    incoming.PinLocalSettings = existing.PinLocalSettings;
+                }
+                if (!HasProperty(payload, "pinnedLocalPin"))
+                {
+                    incoming.PinnedLocalPin = existing.PinnedLocalPin;
+                }
+                if (!HasProperty(payload, "pinRemoteSettings"))
+                {
+                    incoming.PinRemoteSettings = existing.PinRemoteSettings;
+                }
+                if (!HasProperty(payload, "pinnedRemotePin"))
+                {
+                    incoming.PinnedRemotePin = existing.PinnedRemotePin;
+                }
+                if (!HasProperty(payload, "pinnedRemoteEndpoint"))
+                {
+                    incoming.PinnedRemoteEndpoint = existing.PinnedRemoteEndpoint;
+                }
+
                 if (!HasProperty(payload, "deviceRole") && HasProperty(payload, "defaultRole"))
                 {
                     incoming.DeviceRole = incoming.DefaultRole;
@@ -198,8 +224,67 @@ public sealed class WebBridgeRouter : IDisposable
                 };
             }
 
+            case "settings.verifyMasterPassword":
+            {
+                string password = ReadString(payload, "password");
+                if (MasterPasswordValidator.Verify(password))
+                {
+                    _settingsService.SetTieneDiagaUnlocked(true);
+                    return new { unlocked = true };
+                }
+
+                return new { unlocked = false, error = "Hatalı master şifre." };
+            }
+
+            case "history.list":
+            {
+                string mode = ReadString(payload, "mode");
+                List<ConnectionHistoryEntry> items = _settingsService.ListHistory(mode);
+                return new { items };
+            }
+
+            case "history.save":
+            {
+                var entry = new ConnectionHistoryEntry
+                {
+                    Id = ReadString(payload, "id"),
+                    Mode = ReadString(payload, "mode", "lan"),
+                    Label = ReadString(payload, "label"),
+                    Endpoint = ReadFirstString(payload, ["endpoint", "ipPort", "host"]),
+                    Pin = ReadString(payload, "pin"),
+                    BtAddress = ReadFirstString(payload, ["btAddress", "bluetoothAddress", "address"]),
+                    BtName = ReadFirstString(payload, ["btName", "bluetoothName", "name"]),
+                    LastUsedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+                List<ConnectionHistoryEntry> items = _settingsService.UpsertHistory(entry);
+                return new { saved = true, items };
+            }
+
+            case "history.remove":
+            {
+                string id = ReadString(payload, "id");
+                List<ConnectionHistoryEntry> items = _settingsService.RemoveHistory(id);
+                return new { removed = true, items };
+            }
+
+            case "history.clear":
+            {
+                string mode = ReadString(payload, "mode");
+                List<ConnectionHistoryEntry> items = _settingsService.ClearHistory(mode);
+                return new { cleared = true, items };
+            }
+
             case "bt.listPaired":
                 return await Task.Run(() => _bluetoothService.ListPairedDevices()).ConfigureAwait(false);
+
+            case "bt.openPairingSettings":
+            {
+                Process.Start(new ProcessStartInfo("ms-settings:bluetooth")
+                {
+                    UseShellExecute = true
+                });
+                return new { opened = true };
+            }
 
             case "lan.discoverStart":
                 _lanDiscoveryService.StartListening(_settingsService.Get().LanPort);
@@ -302,6 +387,12 @@ public sealed class WebBridgeRouter : IDisposable
             autoCheckUpdates = s.AutoCheckUpdates,
             lanPort = s.LanPort,
             tieneDiagaOrigin = s.TieneDiagaOrigin,
+            pinLocalSettings = s.PinLocalSettings,
+            pinnedLocalPin = s.PinnedLocalPin,
+            pinRemoteSettings = s.PinRemoteSettings,
+            pinnedRemotePin = s.PinnedRemotePin,
+            pinnedRemoteEndpoint = s.PinnedRemoteEndpoint,
+            connectionHistory = s.ConnectionHistory,
             appVersion = AppVersion,
             publisher = AppPublisher,
             license = AppLicense

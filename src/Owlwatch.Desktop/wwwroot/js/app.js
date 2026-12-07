@@ -14,6 +14,11 @@
     vSelectedBtName: "",
     vSelectedBtDevice: null,
     lanPeers: new Map(),
+    history: {
+      lan: [],
+      remote: [],
+      bluetooth: []
+    },
     broadcasting: false,
     broadcastFrameTimes: [],
     viewerConnected: false,
@@ -35,12 +40,16 @@
       speakerDeviceId: "",
       deviceRole: "both",
       customBackgroundDataUrl: "",
+      pinLocalSettings: false,
+      pinnedLocalPin: "",
+      pinRemoteSettings: false,
+      pinnedRemotePin: "",
+      pinnedRemoteEndpoint: "",
       tieneDiagaUnlocked: false
     },
     aboutTapCount: 0,
     aboutTapTimer: null,
-    toastTimer: null,
-    pendingOtaRelease: null
+    toastTimer: null
   };
 
   var el = {};
@@ -75,14 +84,17 @@
     el.bLanPin = document.getElementById("broadcast-lan-pin");
     el.bLanPort = document.getElementById("broadcast-lan-port");
     el.btnGenLanPin = document.getElementById("btn-gen-lan-pin");
+    el.bPinLocalLock = document.getElementById("b-pin-local-lock");
     el.bLanIp = document.getElementById("broadcast-lan-ip");
     el.btnCopyLan = document.getElementById("btn-copy-lan");
     el.bRemotePin = document.getElementById("broadcast-remote-pin");
     el.bRemotePort = document.getElementById("broadcast-remote-port");
     el.btnGenRemotePin = document.getElementById("btn-gen-remote-pin");
+    el.bPinRemoteLock = document.getElementById("b-pin-remote-lock");
     el.bRemoteIp = document.getElementById("broadcast-remote-ip");
     el.btnShareRemoteIp = document.getElementById("btn-share-remote-ip");
     el.bBtList = document.getElementById("broadcast-bt-list");
+    el.btnBtPairB = document.getElementById("btn-bt-pair-b");
     el.btnBtRefreshB = document.getElementById("btn-bt-refresh-b");
     el.btnStartBroadcast = document.getElementById("btn-start-broadcast");
 
@@ -103,7 +115,7 @@
     el.bcActiveFps = document.getElementById("bc-active-fps");
     el.btnStopBroadcast = document.getElementById("btn-stop-broadcast");
 
-    // Viewer setup (strict mode panes)
+    // Viewer setup & history panels
     el.vModeTabs = Array.prototype.slice.call(document.querySelectorAll(".mode-tab[data-vmode]"));
     el.vPaneLan = document.getElementById("v-pane-lan");
     el.vPaneRemote = document.getElementById("v-pane-remote");
@@ -112,14 +124,23 @@
     el.vLanHost = document.getElementById("viewer-lan-host");
     el.vLanPin = document.getElementById("viewer-lan-pin");
     el.btnViewerConnectLan = document.getElementById("btn-viewer-connect-lan");
+    el.lanHistoryList = document.getElementById("lan-history-list");
+    el.btnClearLanHistory = document.getElementById("btn-clear-lan-history");
+
     el.vRemoteHost = document.getElementById("viewer-remote-host");
     el.btnPasteRemote = document.getElementById("btn-paste-remote");
     el.vRemotePin = document.getElementById("viewer-remote-pin");
     el.btnViewerConnectRemote = document.getElementById("btn-viewer-connect-remote");
+    el.remoteHistoryList = document.getElementById("remote-history-list");
+    el.btnClearRemoteHistory = document.getElementById("btn-clear-remote-history");
+
     el.vBtList = document.getElementById("viewer-bt-list");
+    el.btnBtPairV = document.getElementById("btn-bt-pair-v");
     el.btnBtRefreshV = document.getElementById("btn-bt-refresh-v");
     el.vBtName = document.getElementById("viewer-bt-name");
     el.btnViewerConnectBt = document.getElementById("btn-viewer-connect-bt");
+    el.btHistoryList = document.getElementById("bt-history-list");
+    el.btnClearBtHistory = document.getElementById("btn-clear-bt-history");
 
     // Live viewer
     el.viewerStage = document.getElementById("viewer-stage");
@@ -143,7 +164,7 @@
     el.dockFullscreen = document.getElementById("dock-fullscreen");
     el.dockDisconnect = document.getElementById("dock-disconnect");
 
-    // Settings modal
+    // Settings modal & Master Password modal
     el.settingsModal = document.getElementById("settings-modal");
     el.btnCloseSettings = document.getElementById("btn-close-settings");
     el.roleButtons = Array.prototype.slice.call(document.querySelectorAll(".seg-btn[data-role]"));
@@ -155,13 +176,20 @@
     el.setStartWindows = document.getElementById("set-start-windows");
     el.setMinimizeTray = document.getElementById("set-minimize-tray");
     el.setHwAccel = document.getElementById("set-hw-accel");
-    el.aboutAppCard = document.getElementById("about-app-card");
+    el.aboutVersionCard = document.getElementById("aboutVersionCard");
     el.btnHideTdPanel = document.getElementById("btn-hide-td-panel");
     el.otaStatusText = document.getElementById("ota-status-text");
     el.btnOtaCheck = document.getElementById("btn-ota-check");
     el.otaDownloadRow = document.getElementById("ota-download-row");
     el.otaLatestVer = document.getElementById("ota-latest-ver");
     el.btnOtaDownload = document.getElementById("btn-ota-download");
+
+    el.masterPasswordModal = document.getElementById("masterPasswordModal");
+    el.masterPwForm = document.getElementById("master-pw-form");
+    el.masterPwInput = document.getElementById("master-password-input");
+    el.btnMasterPwClose = document.getElementById("btn-master-pw-close");
+    el.btnMasterPwCancel = document.getElementById("btn-master-pw-cancel");
+    el.btnMasterPwSubmit = document.getElementById("btn-master-pw-submit");
 
     el.toast = document.getElementById("app-toast");
   }
@@ -180,6 +208,19 @@
     if (mode === "bluetooth") return "Bluetooth Modu";
     if (mode === "remote") return "Uzaktan İzleme";
     return "Kapalı Devre";
+  }
+
+  function formatHistoryTime(ts) {
+    if (!ts) return "";
+    var ms = typeof ts === "number" ? (ts > 1e12 ? ts : ts * 1000) : Date.parse(ts);
+    if (isNaN(ms)) return "";
+    var diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return "Az önce";
+    var diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return diffMin + " dk önce";
+    var diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return diffHour + " sa önce";
+    return new Date(ms).toLocaleDateString("tr-TR");
   }
 
   function applyDeviceRole(role) {
@@ -211,6 +252,49 @@
     }
   }
 
+  function applyPinnedBroadcasterSettings() {
+    el.bPinLocalLock.checked = Boolean(state.settings.pinLocalSettings);
+    if (state.settings.pinLocalSettings && state.settings.pinnedLocalPin) {
+      el.bLanPin.value = state.settings.pinnedLocalPin;
+    }
+
+    el.bPinRemoteLock.checked = Boolean(state.settings.pinRemoteSettings);
+    if (state.settings.pinRemoteSettings) {
+      if (state.settings.pinnedRemotePin) {
+        el.bRemotePin.value = state.settings.pinnedRemotePin;
+      }
+      if (state.settings.pinnedRemoteEndpoint) {
+        var ep = state.settings.pinnedRemoteEndpoint;
+        var colon = ep.lastIndexOf(":");
+        if (colon > 0) {
+          var savedPort = Number(ep.slice(colon + 1));
+          if (savedPort >= 1024 && savedPort <= 65535) {
+            el.bRemotePort.value = String(savedPort);
+          }
+        }
+        el.bRemoteIp.textContent = ep;
+      }
+    }
+  }
+
+  function persistLocalPinIfLocked() {
+    if (!el.bPinLocalLock.checked) return;
+    saveSettings({
+      pinLocalSettings: true,
+      pinnedLocalPin: (el.bLanPin.value || "").trim()
+    });
+  }
+
+  function persistRemotePinIfLocked() {
+    if (!el.bPinRemoteLock.checked) return;
+    var endpoint = (state.localIp ? (state.localIp + ":" + (el.bRemotePort.value || "41890")) : el.bRemoteIp.textContent);
+    saveSettings({
+      pinRemoteSettings: true,
+      pinnedRemotePin: (el.bRemotePin.value || "").trim(),
+      pinnedRemoteEndpoint: endpoint
+    });
+  }
+
   function updateTieneDiagaVisibility() {
     var unlocked = state.settings.tieneDiagaUnlocked === true;
     var showInBroadcast = unlocked && state.broadcastMode === "remote";
@@ -223,7 +307,7 @@
     el.tdUnpairedForm.hidden = paired;
     el.tdPairedInfo.hidden = !paired;
     if (paired) {
-      el.tdPairedLabel.textContent = (state.tieneDiaga.deviceLabel || "Panel bağlantısı aktif");
+      el.tdPairedLabel.textContent = state.tieneDiaga.deviceLabel || "Panel bağlantısı aktif";
     }
   }
 
@@ -231,7 +315,9 @@
     try {
       var res = await bridge.request("tienediaga.status", {});
       state.tieneDiaga.paired = Boolean(res && res.paired);
-      state.tieneDiaga.deviceLabel = (res && res.deviceLabel) ? (res.deviceLabel + " — Panel bağlantısı aktif") : "Panel bağlantısı aktif";
+      state.tieneDiaga.deviceLabel = (res && res.deviceLabel)
+        ? (res.deviceLabel + " — Panel bağlantısı aktif")
+        : "Panel bağlantısı aktif";
     } catch (_) {
       state.tieneDiaga.paired = false;
     }
@@ -249,6 +335,7 @@
     });
 
     if (target === "broadcastSetup") {
+      applyPinnedBroadcasterSettings();
       setBroadcastMode(state.broadcastMode);
       refreshLocalIp();
       refreshMediaDevices();
@@ -262,7 +349,6 @@
       var loaded = await bridge.request("settings.get", {});
       if (loaded && typeof loaded === "object") {
         state.settings = Object.assign({}, state.settings, loaded);
-        // Never auto-unlock unless explicitly persisted true
         state.settings.tieneDiagaUnlocked = loaded.tieneDiagaUnlocked === true;
       }
     } catch (_) {
@@ -274,6 +360,7 @@
     el.setHwAccel.checked = state.settings.hardwareAcceleration !== false;
     applyDeviceRole(state.settings.deviceRole);
     applyCustomBackground(state.settings.customBackgroundDataUrl);
+    applyPinnedBroadcasterSettings();
     updateTieneDiagaVisibility();
   }
 
@@ -321,7 +408,11 @@
       var lanPort = el.bLanPort.value || (res && res.port) || 41890;
       var remPort = el.bRemotePort.value || (res && res.port) || 41890;
       el.bLanIp.textContent = state.localIp + ":" + lanPort;
-      el.bRemoteIp.textContent = state.localIp + ":" + remPort;
+      if (state.settings.pinRemoteSettings && state.settings.pinnedRemoteEndpoint) {
+        el.bRemoteIp.textContent = state.settings.pinnedRemoteEndpoint;
+      } else {
+        el.bRemoteIp.textContent = state.localIp + ":" + remPort;
+      }
     } catch (_) {
       el.bLanIp.textContent = "IP alınamadı";
       el.bRemoteIp.textContent = "IP alınamadı";
@@ -330,6 +421,134 @@
 
   function generateRandomPin(inputEl) {
     inputEl.value = String(Math.floor(100000 + Math.random() * 900000));
+  }
+
+  // History Persistence & Rendering
+  async function loadHistory(mode) {
+    try {
+      var res = await bridge.request("history.list", { mode: mode });
+      var raw = Array.isArray(res)
+        ? res
+        : (res && (res.items || res.entries || res.history)) || [];
+      state.history[mode] = raw.filter(function (item) {
+        return !item.mode || item.mode === mode;
+      });
+    } catch (_) {
+      state.history[mode] = [];
+    }
+    renderHistory(mode);
+  }
+
+  async function saveHistoryEntry(entry) {
+    try {
+      await bridge.request("history.save", entry);
+      await loadHistory(entry.mode);
+    } catch (_) {}
+  }
+
+  async function removeHistoryEntry(mode, id) {
+    try {
+      await bridge.request("history.remove", { id: id, mode: mode });
+      await loadHistory(mode);
+    } catch (err) {
+      showToast(err.message || "Kayıt silinemedi.");
+    }
+  }
+
+  async function clearHistory(mode) {
+    try {
+      await bridge.request("history.clear", { mode: mode });
+      state.history[mode] = [];
+      renderHistory(mode);
+      showToast("Geçmiş temizlendi.");
+    } catch (err) {
+      showToast(err.message || "Geçmiş temizlenemedi.");
+    }
+  }
+
+  function renderHistory(mode) {
+    var container = mode === "lan"
+      ? el.lanHistoryList
+      : (mode === "remote" ? el.remoteHistoryList : el.btHistoryList);
+    if (!container) return;
+
+    var items = state.history[mode] || [];
+    container.textContent = "";
+
+    if (!items.length) {
+      var empty = document.createElement("div");
+      empty.className = "peer-empty";
+      empty.textContent = mode === "bluetooth"
+        ? "Henüz kayıtlı Bluetooth bağlantısı yok."
+        : ("Henüz kayıtlı " + modeLabel(mode) + " bağlantısı yok.");
+      container.appendChild(empty);
+      return;
+    }
+
+    items.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "history-row";
+
+      var mainBtn = document.createElement("button");
+      mainBtn.type = "button";
+      mainBtn.className = "history-row-main";
+
+      var title = document.createElement("span");
+      title.className = "history-row-title" + (mode !== "bluetooth" ? " mono" : "");
+      title.textContent = mode === "bluetooth"
+        ? (item.label || item.name || item.address || "Bluetooth Cihazı")
+        : (item.endpoint || item.label || "");
+
+      var meta = document.createElement("span");
+      meta.className = "history-row-meta";
+      var subLabel = mode === "bluetooth"
+        ? (item.address || "")
+        : (item.label && item.label !== item.endpoint ? item.label : (item.pin ? "PIN kayıtlı" : ""));
+      var timeText = formatHistoryTime(item.lastConnectedAt || item.updatedAt || item.timestamp);
+      meta.textContent = [subLabel, timeText].filter(Boolean).join(" · ");
+
+      mainBtn.appendChild(title);
+      if (meta.textContent) mainBtn.appendChild(meta);
+
+      function applyEntry() {
+        if (mode === "lan") {
+          el.vLanHost.value = item.endpoint || "";
+          el.vLanPin.value = item.pin || "";
+        } else if (mode === "remote") {
+          el.vRemoteHost.value = item.endpoint || "";
+          el.vRemotePin.value = item.pin || "";
+        } else {
+          state.vSelectedBtAddress = item.address || "";
+          state.vSelectedBtName = item.label || item.name || "Bluetooth Cihazı";
+          state.vSelectedBtDevice = { address: state.vSelectedBtAddress, name: state.vSelectedBtName };
+          el.vBtName.textContent = state.vSelectedBtName + (state.vSelectedBtAddress ? " (" + state.vSelectedBtAddress + ")" : "");
+        }
+      }
+
+      mainBtn.addEventListener("click", function () {
+        applyEntry();
+      });
+
+      mainBtn.addEventListener("dblclick", function () {
+        applyEntry();
+        connectToStream();
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "history-del-btn";
+      delBtn.title = "Geçmişten sil";
+      delBtn.setAttribute("aria-label", "Geçmişten sil");
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        removeHistoryEntry(mode, item.id);
+      });
+
+      row.appendChild(mainBtn);
+      row.appendChild(delBtn);
+      container.appendChild(row);
+    });
   }
 
   // Strict Broadcaster Mode Isolation
@@ -373,10 +592,21 @@
     el.vPaneRemote.hidden = mode !== "remote";
     el.vPaneBluetooth.hidden = mode !== "bluetooth";
 
+    loadHistory(mode);
+
     if (mode === "lan") {
       startLanDiscovery();
     } else if (mode === "bluetooth") {
       loadBluetoothPaired("viewer");
+    }
+  }
+
+  async function openBluetoothPairingSettings() {
+    try {
+      await bridge.request("bt.openPairingSettings", {});
+      showToast("Windows Bluetooth eşleştirme ayarları açıldı.");
+    } catch (err) {
+      showToast(err.message || "Windows Bluetooth ayarları açılamadı.");
     }
   }
 
@@ -396,7 +626,7 @@
       if (!list.length) {
         var empty = document.createElement("div");
         empty.className = "peer-empty";
-        empty.textContent = "Eşleştirilmiş Bluetooth cihazı bulunamadı.";
+        empty.textContent = "Eşleştirilmiş Bluetooth cihazı bulunamadı. '+' ile yeni cihaz ekleyin.";
         container.appendChild(empty);
         return;
       }
@@ -436,7 +666,6 @@
           if (target === "broadcast") {
             state.selectedBtBroadcast = dev;
           } else {
-            // ONLY update Bluetooth state — NEVER touch Remote IP:Port input!
             state.vSelectedBtAddress = addr;
             state.vSelectedBtName = name;
             state.vSelectedBtDevice = dev;
@@ -519,12 +748,21 @@
     }
 
     var pin = state.broadcastMode === "remote"
-      ? ((el.bRemotePin.value || "").trim() || "482910")
-      : ((el.bLanPin.value || "").trim() || "482910");
+      ? (el.bRemotePin.value || "").trim()
+      : (el.bLanPin.value || "").trim();
+
+    if (state.broadcastMode !== "bluetooth" && !pin) {
+      showToast("Lütfen oturum şifresi yazın veya 'Üret' ile oluşturun.");
+      return;
+    }
+
     var port = state.broadcastMode === "remote"
       ? (Number(el.bRemotePort.value) || 41890)
       : (Number(el.bLanPort.value) || 41890);
     var cameraId = el.cameraSelect.value || "";
+
+    if (state.broadcastMode === "lan") persistLocalPinIfLocked();
+    if (state.broadcastMode === "remote") persistRemotePinIfLocked();
 
     el.btnStartBroadcast.disabled = true;
     try {
@@ -583,19 +821,26 @@
   // Viewer Connect / Disconnect & Frame Rendering
   async function connectToStream() {
     var payload = { mode: state.viewerMode };
+    var historyEntry = null;
 
     if (state.viewerMode === "bluetooth") {
       if (!state.vSelectedBtAddress && !state.vSelectedBtName) {
         showToast("Lütfen eşleştirilmiş bir Bluetooth cihazı seçin.");
         return;
       }
-      payload.btAddress = state.vSelectedBtAddress;
-      payload.btName = state.vSelectedBtName;
       payload.bluetoothAddress = state.vSelectedBtAddress;
       payload.bluetoothName = state.vSelectedBtName;
       payload.bluetoothDevice = state.vSelectedBtDevice || {
         address: state.vSelectedBtAddress,
         name: state.vSelectedBtName
+      };
+      historyEntry = {
+        id: "bt:" + (state.vSelectedBtAddress || state.vSelectedBtName),
+        mode: "bluetooth",
+        label: state.vSelectedBtName,
+        name: state.vSelectedBtName,
+        address: state.vSelectedBtAddress,
+        lastConnectedAt: Date.now()
       };
     } else if (state.viewerMode === "lan") {
       var lanEndpoint = (el.vLanHost.value || "").trim();
@@ -608,8 +853,15 @@
       payload.ipPort = lanEndpoint;
       payload.host = lanEndpoint;
       payload.pin = lanPin;
+      historyEntry = {
+        id: "lan:" + lanEndpoint,
+        mode: "lan",
+        endpoint: lanEndpoint,
+        label: lanEndpoint,
+        pin: lanPin,
+        lastConnectedAt: Date.now()
+      };
     } else {
-      // Remote mode: always read directly from DOM input .value.trim()
       var remoteEndpoint = (el.vRemoteHost.value || "").trim();
       var remotePin = (el.vRemotePin.value || "").trim();
       if (!remoteEndpoint) {
@@ -620,6 +872,14 @@
       payload.ipPort = remoteEndpoint;
       payload.host = remoteEndpoint;
       payload.pin = remotePin;
+      historyEntry = {
+        id: "remote:" + remoteEndpoint,
+        mode: "remote",
+        endpoint: remoteEndpoint,
+        label: remoteEndpoint,
+        pin: remotePin,
+        lastConnectedAt: Date.now()
+      };
     }
 
     el.btnViewerConnectLan.disabled = true;
@@ -627,6 +887,10 @@
     el.btnViewerConnectBt.disabled = true;
     try {
       await bridge.request("viewer.connect", payload);
+      if (historyEntry) {
+        saveHistoryEntry(historyEntry);
+      }
+
       state.viewerConnected = true;
       state.viewerRotation = 0;
       state.viewerFlashOn = false;
@@ -704,13 +968,12 @@
   }
 
   function handleIncomingViewerFrame(frame) {
-    var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
-    if (!state.viewerConnected || !rawFrame) return;
+    if (!state.viewerConnected || !frame || !frame.jpegBase64) return;
     if (typeof createImageBitmap !== "function") return;
 
     state.renderGen += 1;
     var myGen = state.renderGen;
-    var blob = base64ToBlob(rawFrame, "image/jpeg");
+    var blob = base64ToBlob(frame.jpegBase64, "image/jpeg");
 
     createImageBitmap(blob).then(function (bitmap) {
       try {
@@ -734,7 +997,7 @@
         }
 
         el.hudRes.textContent = (frame.width || bitmap.width) + "×" + (frame.height || bitmap.height);
-        if (typeof frame.battery === "number" && frame.battery >= 0) {
+        if (typeof frame.battery === "number") {
           el.hudBatteryVal.textContent = Math.round(frame.battery) + "%";
         }
         if (typeof frame.charging === "boolean") {
@@ -746,25 +1009,65 @@
     }).catch(function () {});
   }
 
-  // Hidden 20-Tap Unlock Logic
+  // Hidden 30-Tap + Master Password Unlock Logic
+  function openMasterPasswordModal() {
+    el.masterPwInput.value = "";
+    el.masterPasswordModal.hidden = false;
+    setTimeout(function () {
+      el.masterPwInput.focus();
+    }, 30);
+  }
+
+  function closeMasterPasswordModal() {
+    el.masterPasswordModal.hidden = true;
+    el.masterPwInput.value = "";
+  }
+
   function handleAboutCardTap() {
     if (state.aboutTapTimer) clearTimeout(state.aboutTapTimer);
     state.aboutTapTimer = setTimeout(function () {
       state.aboutTapCount = 0;
-    }, 3000);
+    }, 2500);
 
     if (state.settings.tieneDiagaUnlocked === true) return;
 
     state.aboutTapCount += 1;
 
-    if (state.aboutTapCount >= 15 && state.aboutTapCount <= 19) {
-      var remaining = 20 - state.aboutTapCount;
+    if (state.aboutTapCount >= 25 && state.aboutTapCount <= 29) {
+      var remaining = 30 - state.aboutTapCount;
       showToast("Gelişmiş panel bağlantısı için " + remaining + " dokunuş kaldı");
-    } else if (state.aboutTapCount >= 20) {
+    } else if (state.aboutTapCount >= 30) {
       state.aboutTapCount = 0;
       clearTimeout(state.aboutTapTimer);
-      saveSettings({ tieneDiagaUnlocked: true });
-      showToast("TieneDiaga Panel Eşleştirme kilidi açıldı.");
+      openMasterPasswordModal();
+    }
+  }
+
+  async function submitMasterPassword(event) {
+    event.preventDefault();
+    var password = el.masterPwInput.value || "";
+    if (!password) {
+      showToast("Hatalı master şifre.");
+      return;
+    }
+
+    el.btnMasterPwSubmit.disabled = true;
+    try {
+      var res = await bridge.request("settings.verifyMasterPassword", { password: password });
+      var matched = Boolean(res && (res.valid === true || res.matched === true || res.ok === true));
+      if (matched) {
+        closeMasterPasswordModal();
+        await saveSettings({ tieneDiagaUnlocked: true });
+        showToast("TieneDiaga Panel Eşleştirme kilidi açıldı.");
+      } else {
+        showToast("Hatalı master şifre.");
+        el.masterPwInput.value = "";
+        el.masterPwInput.focus();
+      }
+    } catch (_) {
+      showToast("Hatalı master şifre.");
+    } finally {
+      el.btnMasterPwSubmit.disabled = false;
     }
   }
 
@@ -797,18 +1100,54 @@
     });
     el.btnGenLanPin.addEventListener("click", function () {
       generateRandomPin(el.bLanPin);
+      persistLocalPinIfLocked();
     });
     el.btnGenRemotePin.addEventListener("click", function () {
       generateRandomPin(el.bRemotePin);
+      persistRemotePinIfLocked();
     });
+    el.bLanPin.addEventListener("change", persistLocalPinIfLocked);
+    el.bRemotePin.addEventListener("change", persistRemotePinIfLocked);
     el.bLanPort.addEventListener("change", refreshLocalIp);
-    el.bRemotePort.addEventListener("change", refreshLocalIp);
+    el.bRemotePort.addEventListener("change", function () {
+      refreshLocalIp();
+      persistRemotePinIfLocked();
+    });
+
+    el.bPinLocalLock.addEventListener("change", function () {
+      if (el.bPinLocalLock.checked) {
+        saveSettings({
+          pinLocalSettings: true,
+          pinnedLocalPin: (el.bLanPin.value || "").trim()
+        });
+        showToast("Kapalı Devre şifresi sabitlendi.");
+      } else {
+        saveSettings({ pinLocalSettings: false, pinnedLocalPin: "" });
+        showToast("Kapalı Devre şifre sabitlemesi kapatıldı.");
+      }
+    });
+
+    el.bPinRemoteLock.addEventListener("change", function () {
+      if (el.bPinRemoteLock.checked) {
+        var ep = state.localIp ? (state.localIp + ":" + (el.bRemotePort.value || "41890")) : el.bRemoteIp.textContent;
+        saveSettings({
+          pinRemoteSettings: true,
+          pinnedRemotePin: (el.bRemotePin.value || "").trim(),
+          pinnedRemoteEndpoint: ep
+        });
+        showToast("Uzaktan İzleme IP ve şifresi sabitlendi.");
+      } else {
+        saveSettings({ pinRemoteSettings: false, pinnedRemotePin: "", pinnedRemoteEndpoint: "" });
+        refreshLocalIp();
+        showToast("Uzaktan İzleme sabitlemesi kapatıldı.");
+      }
+    });
 
     el.btnCopyLan.addEventListener("click", function () {
-      var text = el.bLanIp.textContent + " (PIN: " + el.bLanPin.value + ")";
+      var text = el.bLanIp.textContent + (el.bLanPin.value ? (" (PIN: " + el.bLanPin.value + ")") : "");
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
-          showToast("Yerel ağ adresi ve PIN kopyalandı.");
+          showToast("Yerel ağ adresi kopyalandı.");
         }).catch(function () {
           showToast("Panoya kopyalanamadı.");
         });
@@ -816,16 +1155,17 @@
     });
 
     el.btnShareRemoteIp.addEventListener("click", function () {
-      var text = el.bRemoteIp.textContent + " (PIN: " + el.bRemotePin.value + ")";
+      var text = el.bRemoteIp.textContent + (el.bRemotePin.value ? (" (PIN: " + el.bRemotePin.value + ")") : "");
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
-          showToast("Uzak IP:Port ve PIN panoya kopyalandı.");
+          showToast("Uzak IP:Port panoya kopyalandı.");
         }).catch(function () {
           showToast("Panoya kopyalanamadı.");
         });
       }
     });
 
+    el.btnBtPairB.addEventListener("click", openBluetoothPairingSettings);
     el.btnBtRefreshB.addEventListener("click", function () {
       loadBluetoothPaired("broadcast");
     });
@@ -865,12 +1205,13 @@
       }
     });
 
-    // Viewer setup controls
+    // Viewer setup & history controls
     el.vModeTabs.forEach(function (tab) {
       tab.addEventListener("click", function () {
         setViewerMode(tab.getAttribute("data-vmode"));
       });
     });
+    el.btnBtPairV.addEventListener("click", openBluetoothPairingSettings);
     el.btnBtRefreshV.addEventListener("click", function () {
       loadBluetoothPaired("viewer");
     });
@@ -892,6 +1233,16 @@
     el.btnViewerConnectLan.addEventListener("click", connectToStream);
     el.btnViewerConnectRemote.addEventListener("click", connectToStream);
     el.btnViewerConnectBt.addEventListener("click", connectToStream);
+
+    el.btnClearLanHistory.addEventListener("click", function () {
+      clearHistory("lan");
+    });
+    el.btnClearRemoteHistory.addEventListener("click", function () {
+      clearHistory("remote");
+    });
+    el.btnClearBtHistory.addEventListener("click", function () {
+      clearHistory("bluetooth");
+    });
 
     // Live viewer dock controls
     halfDuplex = media.createHalfDuplexAudio(function (audioState) {
@@ -966,8 +1317,22 @@
         el.settingsModal.hidden = true;
       }
     });
+
+    // Master Password Modal events
+    el.masterPwForm.addEventListener("submit", submitMasterPassword);
+    el.btnMasterPwClose.addEventListener("click", closeMasterPasswordModal);
+    el.btnMasterPwCancel.addEventListener("click", closeMasterPasswordModal);
+    el.masterPasswordModal.addEventListener("click", function (event) {
+      if (event.target === el.masterPasswordModal) {
+        closeMasterPasswordModal();
+      }
+    });
+
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && !el.settingsModal.hidden) {
+      if (event.key !== "Escape") return;
+      if (!el.masterPasswordModal.hidden) {
+        closeMasterPasswordModal();
+      } else if (!el.settingsModal.hidden) {
         el.settingsModal.hidden = true;
       }
     });
@@ -1026,9 +1391,9 @@
       saveSettings({ speakerDeviceId: el.setSpeakerSelect.value });
     });
 
-    // Hidden 20-tap About card & Hide button
-    el.aboutAppCard.addEventListener("click", handleAboutCardTap);
-    el.aboutAppCard.addEventListener("keydown", function (event) {
+    // Hidden 30-tap About card & Hide button
+    el.aboutVersionCard.addEventListener("click", handleAboutCardTap);
+    el.aboutVersionCard.addEventListener("keydown", function (event) {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         handleAboutCardTap();
@@ -1047,16 +1412,14 @@
       el.btnOtaCheck.disabled = true;
       el.otaStatusText.textContent = "GitHub Releases kontrol ediliyor…";
       el.otaDownloadRow.hidden = true;
-      state.pendingOtaRelease = null;
       try {
         var res = await bridge.request("ota.check", {});
-        if (res && res.updateAvailable && res.downloadUrl) {
-          state.pendingOtaRelease = res;
-          el.otaStatusText.textContent = "Yeni sürüm bulundu (" + (res.assetName || "Owlwatch-Setup-x64.exe") + ").";
-          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.3.1");
+        if (res && res.updateAvailable) {
+          el.otaStatusText.textContent = "Yeni sürüm bulundu.";
+          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.4.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.3.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.4.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1066,22 +1429,12 @@
     });
 
     el.btnOtaDownload.addEventListener("click", async function () {
-      if (!state.pendingOtaRelease || !state.pendingOtaRelease.downloadUrl) {
-        showToast("Önce güncellemeleri denetleyin.");
-        return;
-      }
       el.btnOtaDownload.disabled = true;
-      el.otaStatusText.textContent = "Kurulum paketi indiriliyor ve SHA-256 doğrulaması yapılıyor…";
+      el.otaStatusText.textContent = "Paket indiriliyor ve SHA-256 doğrulaması yapılıyor…";
       try {
-        var rel = state.pendingOtaRelease;
-        var res = await bridge.request("ota.downloadAndVerify", {
-          downloadUrl: rel.downloadUrl,
-          sha256: rel.sha256 || "",
-          assetName: rel.assetName || "Owlwatch-Setup-x64.exe",
-          launch: true
-        });
-        el.otaStatusText.textContent = (res && res.message) || "Güncelleme doğrulandı ve kurulum sihirbazı başlatıldı.";
-        showToast("Güncelleme doğrulandı, kurulum başlatılıyor.");
+        var res = await bridge.request("ota.downloadAndVerify", {});
+        el.otaStatusText.textContent = (res && res.message) || "Güncelleme indirildi ve doğrulandı.";
+        showToast("Güncelleme doğrulandı.");
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme doğrulanamadı.";
       } finally {
