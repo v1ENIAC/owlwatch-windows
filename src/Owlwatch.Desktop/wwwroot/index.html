@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Owlwatch — Windows Masaüstü</title>
+  <title>Owlwatch — Windows Masaüstü v1.1.0</title>
   <link rel="stylesheet" href="css/owlwatch.css">
   <script src="js/bridge.js" defer></script>
   <script src="js/media.js" defer></script>
@@ -28,7 +28,7 @@
     </defs>
   </svg>
 
-  <div class="win-window" id="win-window">
+  <div class="win-window" id="appWindow">
     <!-- Custom Native Borderless Titlebar -->
     <header class="win-titlebar" id="win-titlebar">
       <div class="titlebar-brand" id="titlebar-drag">
@@ -72,7 +72,7 @@
     <!-- Main Screen Container -->
     <main class="app-stage">
       <!-- 1. HOME SCREEN -->
-      <section class="screen screen-home is-active" id="screen-home" aria-label="Ana Ekran">
+      <section class="screen screen-home" id="screen-home" aria-label="Ana Ekran">
         <div class="home-hero">
           <svg class="home-logo" width="68" height="68" aria-hidden="true">
             <use href="#owlwatch-logo"/>
@@ -81,7 +81,7 @@
           <p class="home-subtitle">Ultra hafif, düşük gecikmeli kamera yayını ve canlı izleme istasyonu.</p>
         </div>
 
-        <div class="role-grid">
+        <div class="role-grid" id="home-role-grid">
           <button type="button" class="role-card role-card-broadcast" id="btn-role-broadcast">
             <div class="role-icon role-icon-cyan" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -91,7 +91,7 @@
             </div>
             <div class="role-body">
               <h2>Yayınla</h2>
-              <p>Bu Windows bilgisayarın kamerasını Bluetooth, Kapalı Devre LAN veya Uzaktan İzleme üzerinden paylaşın.</p>
+              <p>Bu Windows bilgisayarın kamerasını Kapalı Devre LAN, Uzaktan İzleme veya Bluetooth üzerinden paylaşın.</p>
             </div>
             <span class="role-cta">Kuruluma Geç →</span>
           </button>
@@ -116,10 +116,14 @@
           <span class="pill-info">UDP 41890 Keşif</span>
           <span class="pill-info">ECDH + AES-128-GCM</span>
         </div>
+
+        <footer class="version-footer">
+          <span>Owlwatch.exe v1.1.0 (x64) • ProjectTieneDiaga</span>
+        </footer>
       </section>
 
       <!-- 2. BROADCASTER SETUP SCREEN -->
-      <section class="screen screen-setup" id="screen-broadcast-setup" hidden aria-label="Yayın Kurulumu">
+      <section class="screen screen-setup" id="screen-broadcaster-setup" hidden aria-label="Yayın Kurulumu">
         <div class="screen-header">
           <button type="button" class="btn-back" data-nav="home">← Ana Sayfa</button>
           <div>
@@ -143,34 +147,58 @@
               </select>
             </div>
 
-            <!-- LAN & Remote PIN / Endpoint -->
-            <div id="broadcast-net-fields">
+            <!-- Mode Panel 1: Kapalı Devre (LAN) -->
+            <div class="mode-pane" id="b-pane-lan">
               <div class="form-row">
                 <div class="form-group">
-                  <label for="broadcast-pin">Oturum PIN Kodu</label>
+                  <label for="broadcast-lan-pin">Oturum PIN Kodu</label>
                   <div class="input-with-btn">
-                    <input type="text" id="broadcast-pin" class="input-field mono" maxlength="8" value="482910" autocomplete="off">
-                    <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-pin">Yenile</button>
+                    <input type="text" id="broadcast-lan-pin" class="input-field mono" maxlength="8" value="482910" autocomplete="off">
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-lan-pin">Yenile</button>
                   </div>
                 </div>
-
                 <div class="form-group">
-                  <label for="broadcast-port">Port</label>
-                  <input type="number" id="broadcast-port" class="input-field mono" value="41891" min="1024" max="65535">
+                  <label for="broadcast-lan-port">LAN Portu</label>
+                  <input type="number" id="broadcast-lan-port" class="input-field mono" value="41890" min="1024" max="65535">
                 </div>
               </div>
 
-              <div class="endpoint-box" id="broadcast-endpoint-box">
+              <div class="endpoint-box">
                 <div>
-                  <span class="endpoint-label" id="broadcast-endpoint-label">Yerel Ağ Adresi (LAN)</span>
-                  <strong class="endpoint-value mono" id="broadcast-ip-display">Tespit ediliyor…</strong>
+                  <span class="endpoint-label">Yerel Ağ Adresi (Kapalı Devre LAN)</span>
+                  <strong class="endpoint-value mono" id="broadcast-lan-ip">Tespit ediliyor…</strong>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-endpoint">Kopyala</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-lan">Kopyala</button>
               </div>
             </div>
 
-            <!-- Bluetooth Paired Devices (Broadcaster) -->
-            <div id="broadcast-bt-fields" hidden>
+            <!-- Mode Panel 2: Uzaktan İzleme (Remote) -->
+            <div class="mode-pane" id="b-pane-remote" hidden>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="broadcast-remote-pin">Oturum PIN Kodu</label>
+                  <div class="input-with-btn">
+                    <input type="text" id="broadcast-remote-pin" class="input-field mono" maxlength="8" value="482910" autocomplete="off">
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-remote-pin">Yenile</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="broadcast-remote-port">Port</label>
+                  <input type="number" id="broadcast-remote-port" class="input-field mono" value="41890" min="1024" max="65535">
+                </div>
+              </div>
+
+              <div class="endpoint-box">
+                <div>
+                  <span class="endpoint-label">Uzaktan Erişim Adresi (IP:Port)</span>
+                  <strong class="endpoint-value mono" id="broadcast-remote-ip">Tespit ediliyor…</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-share-remote-ip">IP'yi Paylaş</button>
+              </div>
+            </div>
+
+            <!-- Mode Panel 3: Bluetooth Modu -->
+            <div class="mode-pane" id="b-pane-bluetooth" hidden>
               <div class="subhead-row">
                 <span class="field-title">Eşleştirilmiş Windows Bluetooth Cihazları</span>
                 <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-b">Yenile</button>
@@ -183,12 +211,12 @@
             <div class="setup-actions">
               <button type="button" class="btn btn-primary btn-lg btn-block" id="btn-start-broadcast">
                 <span class="pulse-dot pulse-red"></span>
-                <span>Yayını Başlat (Siyah Ekran Modu)</span>
+                <span>Yayını Başlat</span>
               </button>
             </div>
           </div>
 
-          <!-- Hidden TieneDiaga Panel Eşleştirme (Visible ONLY when remote mode + tieneDiagaUnlocked === true) -->
+          <!-- Hidden TieneDiaga Panel Eşleştirme (STRICTLY ONLY when remote mode AND tieneDiagaUnlocked === true) -->
           <div class="setup-card td-panel-card" id="td-panel-card" hidden>
             <div class="td-panel-head">
               <div>
@@ -201,15 +229,19 @@
               Üye panelinden (<code>/uyeler/owlwatch/</code>) aldığınız 6 haneli kodu girerek bu bilgisayarı
               doğrudan TieneDiaga hesabınıza bağlayın.
             </p>
-            <div class="form-group">
+
+            <!-- Unpaired Form (STRICTLY ONLY when paired === false) -->
+            <div class="form-group" id="td-unpaired-form">
               <label for="td-pair-code">6 Haneli Panel Eşleştirme Kodu</label>
               <div class="input-with-btn">
                 <input type="text" id="td-pair-code" class="input-field mono" maxlength="6" placeholder="123456" autocomplete="off">
                 <button type="button" class="btn btn-primary btn-sm" id="btn-td-claim">Eşleştir</button>
               </div>
             </div>
+
+            <!-- Paired Banner (STRICTLY ONLY when paired === true) -->
             <div class="td-paired-info" id="td-paired-info" hidden>
-              <span id="td-paired-label">Panel bağlantısı aktif.</span>
+              <span id="td-paired-label">Panel bağlantısı aktif</span>
               <button type="button" class="btn btn-danger-outline btn-xs" id="btn-td-unpair">Eşleşmeyi Kaldır</button>
             </div>
           </div>
@@ -249,7 +281,7 @@
         </div>
       </section>
 
-      <!-- 4. VIEWER SETUP SCREEN -->
+      <!-- 4. VIEWER SETUP SCREEN (STRICT MODE ISOLATION) -->
       <section class="screen screen-setup" id="screen-viewer-setup" hidden aria-label="İzleyici Kurulumu">
         <div class="screen-header">
           <button type="button" class="btn-back" data-nav="home">← Ana Sayfa</button>
@@ -265,13 +297,13 @@
           <button type="button" class="mode-tab" data-vmode="bluetooth" role="tab" aria-selected="false">Bluetooth Modu</button>
         </div>
 
-        <div class="setup-grid">
-          <!-- LAN Discovery -->
-          <div class="setup-card" id="viewer-lan-card">
+        <!-- Viewer Pane 1: Kapalı Devre (LAN ONLY) -->
+        <div class="setup-grid" id="v-pane-lan">
+          <div class="setup-card">
             <div class="subhead-row">
               <div>
                 <h3>Yerel Ağdaki Yayıncılar (UDP 41890)</h3>
-                <p class="muted">Aynı ağdaki Owlwatch cihazları otomatik taranır.</p>
+                <p class="muted">Aynı ağdaki Owlwatch yayıncıları otomatik taranır.</p>
               </div>
               <span class="pill-info"><span class="pulse-dot pulse-cyan"></span> Taranıyor</span>
             </div>
@@ -280,45 +312,64 @@
             </div>
           </div>
 
-          <!-- Bluetooth Paired List -->
-          <div class="setup-card" id="viewer-bt-card" hidden>
+          <div class="setup-card">
+            <h3>Kapalı Devre Bağlantı</h3>
+            <div class="form-group">
+              <label for="viewer-lan-host">Seçili Yerel IP:Port</label>
+              <input type="text" id="viewer-lan-host" class="input-field mono" placeholder="192.168.1.25:41890" autocomplete="off">
+            </div>
+            <div class="form-group">
+              <label for="viewer-lan-pin">Oturum PIN Kodu</label>
+              <input type="text" id="viewer-lan-pin" class="input-field mono" maxlength="8" placeholder="482910" autocomplete="off">
+            </div>
+            <div class="setup-actions">
+              <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect-lan">Bağlan</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Viewer Pane 2: Uzaktan İzleme (REMOTE ONLY) -->
+        <div class="setup-grid setup-grid-single" id="v-pane-remote" hidden>
+          <div class="setup-card">
+            <h3>Uzaktan İzleme Bağlantısı</h3>
+            <div class="form-group">
+              <label for="viewer-remote-host">Uzak IP:Port</label>
+              <div class="input-with-btn">
+                <input type="text" id="viewer-remote-host" class="input-field mono" placeholder="192.168.1.103:41890" autocomplete="off">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-paste-remote">Yapıştır</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="viewer-remote-pin">Oturum PIN Kodu</label>
+              <input type="text" id="viewer-remote-pin" class="input-field mono" maxlength="8" placeholder="415956" autocomplete="off">
+            </div>
+            <div class="setup-actions">
+              <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect-remote">Bağlan</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Viewer Pane 3: Bluetooth Modu (BLUETOOTH ONLY) -->
+        <div class="setup-grid setup-grid-single" id="v-pane-bluetooth" hidden>
+          <div class="setup-card">
             <div class="subhead-row">
               <div>
                 <h3>Eşleştirilmiş Bluetooth Cihazları</h3>
-                <p class="muted">İzlemek istediğiniz eşleştirilmiş cihazı seçin.</p>
+                <p class="muted">İzlemek istediğiniz cihazı seçin veya çift tıklayın.</p>
               </div>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-bt-refresh-v">Yenile</button>
             </div>
             <div class="peer-list" id="viewer-bt-list">
               <div class="peer-empty">Bluetooth cihazları yükleniyor…</div>
             </div>
-          </div>
-
-          <!-- Connection Form -->
-          <div class="setup-card">
-            <h3>Bağlantı Bilgileri</h3>
-            <div id="viewer-net-inputs">
-              <div class="form-group">
-                <label for="viewer-host">Hedef IP:Port</label>
-                <input type="text" id="viewer-host" class="input-field mono" placeholder="192.168.1.25:41891" autocomplete="off">
-              </div>
-              <div class="form-group">
-                <label for="viewer-pin">Oturum PIN Kodu</label>
-                <input type="text" id="viewer-pin" class="input-field mono" maxlength="8" placeholder="482910" autocomplete="off">
-              </div>
-            </div>
-
-            <div id="viewer-bt-selected" class="endpoint-box" hidden>
+            <div class="endpoint-box">
               <div>
                 <span class="endpoint-label">Seçili Bluetooth Cihazı</span>
                 <strong class="endpoint-value" id="viewer-bt-name">Cihaz seçilmedi</strong>
               </div>
             </div>
-
             <div class="setup-actions">
-              <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect">
-                Canlı İzlemeye Bağlan
-              </button>
+              <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect-bt">Bağlan</button>
             </div>
           </div>
         </div>
@@ -433,6 +484,28 @@
         </div>
 
         <div class="modal-body">
+          <!-- Device Role Selector -->
+          <div class="settings-section">
+            <h3>Cihaz Rolü</h3>
+            <div class="segmented-control" role="group" aria-label="Cihaz rolü seçimi">
+              <button type="button" class="seg-btn" data-role="viewer" aria-pressed="false">Sadece İzleyici</button>
+              <button type="button" class="seg-btn" data-role="broadcaster" aria-pressed="false">Sadece Yayıncı</button>
+              <button type="button" class="seg-btn is-active" data-role="both" aria-pressed="true">İkisi Birden</button>
+            </div>
+          </div>
+
+          <!-- Custom Background Image -->
+          <div class="settings-section">
+            <h3>Arka Plan Resmi</h3>
+            <div class="bg-picker-box">
+              <p class="muted" id="bg-status-text">Varsayılan koyu tema aktif.</p>
+              <div class="bg-picker-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-pick-bg">Arka Plan Resmi Seç</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-bg">Varsayılana Sıfırla</button>
+              </div>
+            </div>
+          </div>
+
           <div class="settings-section">
             <h3>Ses Aygıtları</h3>
             <div class="form-group">
@@ -473,11 +546,12 @@
             <div class="about-card" id="about-app-card" role="button" tabindex="0" aria-label="Uygulama Bilgisi">
               <div class="about-card-head">
                 <h3>Uygulama Bilgisi</h3>
-                <span class="about-badge mono">v1.0.0</span>
+                <span class="about-badge mono">v1.1.0</span>
               </div>
               <div class="about-rows">
-                <p>Güncel Sürüm: <strong>v1.0.0 (Windows x64)</strong></p>
-                <p>Üretici: <strong>Project TieneDiaga</strong></p>
+                <p>Sürüm: <strong>v1.1.0 (Windows x64)</strong></p>
+                <p>Yayıncı: <strong>ProjectTieneDiaga</strong></p>
+                <p>Lisans: <strong>MIT (ProjectTieneDiaga)</strong></p>
               </div>
               <button type="button" class="btn btn-ghost btn-xs about-hide-btn" id="btn-hide-td-panel" hidden>
                 Panel Bağlantısını Gizle
@@ -499,6 +573,8 @@
               <button type="button" class="btn btn-primary btn-sm" id="btn-ota-download">İndir ve Doğrula</button>
             </div>
           </div>
+
+          <div class="modal-footer-ver">Owlwatch.exe v1.1.0 (x64) • ProjectTieneDiaga</div>
         </div>
       </div>
     </div>

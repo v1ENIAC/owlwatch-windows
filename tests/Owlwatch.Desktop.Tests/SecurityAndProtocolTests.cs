@@ -12,7 +12,7 @@ public sealed class SecurityAndProtocolTests
     [Theory]
     [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
     [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.0.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.1.0/Owlwatch-Windows-x64.exe")]
     [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
@@ -91,6 +91,31 @@ public sealed class SecurityAndProtocolTests
         Assert.Equal(41890, peer.Port);
 
         Assert.Null(LanDiscoveryService.TryParseAnnouncement(Encoding.UTF8.GetBytes("{\"magic\":\"WRONG\"}"), "192.168.1.42", 1));
+    }
+
+    [Fact]
+    public void LanDiscovery_Parses_Android_Udp41891_Announce_Payload()
+    {
+        const long now = 1700000005000L;
+        var peer = LanDiscoveryService.TryParseAndroidAnnounce(
+            "OWLWATCH_HERE_V1|Owlwatch-1234|41890|Kapalı Ağ FHD",
+            "192.168.1.103",
+            now);
+
+        Assert.NotNull(peer);
+        Assert.Equal("Owlwatch-1234", peer!.Name);
+        Assert.Equal("192.168.1.103", peer.Ip);
+        Assert.Equal(41890, peer.Port);
+        Assert.Equal("Kapalı Ağ FHD", peer.Mode);
+        Assert.Equal(now, peer.LastSeenMs);
+
+        byte[] raw = Encoding.UTF8.GetBytes("OWLWATCH_HERE_V1|Owlwatch-1234|41890|Kapalı Ağ FHD");
+        var viaUnified = LanDiscoveryService.TryParseAnnouncement(raw, "192.168.1.103", now);
+        Assert.NotNull(viaUnified);
+        Assert.Equal(41890, viaUnified!.Port);
+
+        Assert.Null(LanDiscoveryService.TryParseAndroidAnnounce("INVALID_PREFIX|Phone|41890|FHD", "192.168.1.103", now));
+        Assert.Null(LanDiscoveryService.TryParseAndroidAnnounce("OWLWATCH_HERE_V1|Phone|99999|FHD", "192.168.1.103", now));
     }
 
     [Fact]

@@ -18,6 +18,8 @@
     hardwareAcceleration: true,
     micDeviceId: "",
     speakerDeviceId: "",
+    deviceRole: "both",
+    customBackgroundDataUrl: "",
     tieneDiagaUnlocked: false
   };
   var mockTdPaired = false;
@@ -74,8 +76,13 @@
       case "settings.save":
         mockSettings = Object.assign({}, mockSettings, payload || {});
         return Object.assign({}, mockSettings);
+      case "settings.pickBackground":
+        return { cancelled: true, customBackgroundDataUrl: mockSettings.customBackgroundDataUrl };
+      case "settings.resetBackground":
+        mockSettings.customBackgroundDataUrl = "";
+        return { customBackgroundDataUrl: "" };
       case "lan.getLocalIp":
-        return { ip: "192.168.1.42", port: 41891 };
+        return { ip: "192.168.1.42", port: 41890 };
       case "bt.listPaired":
         return {
           devices: [
@@ -91,7 +98,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.0.0", latestVersion: "1.0.0", updateAvailable: false };
+        return { currentVersion: "1.1.0", latestVersion: "1.1.0", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:

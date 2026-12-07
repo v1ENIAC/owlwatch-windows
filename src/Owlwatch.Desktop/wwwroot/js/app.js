@@ -10,7 +10,9 @@
     viewerMode: "lan",
     localIp: "",
     selectedBtBroadcast: null,
-    selectedBtViewer: null,
+    vSelectedBtAddress: "",
+    vSelectedBtName: "",
+    vSelectedBtDevice: null,
     lanPeers: new Map(),
     broadcasting: false,
     broadcastFrameTimes: [],
@@ -21,12 +23,18 @@
     viewerFrameTimes: [],
     renderGen: 0,
     drawnGen: 0,
+    tieneDiaga: {
+      paired: false,
+      deviceLabel: ""
+    },
     settings: {
       startWithWindows: false,
       minimizeToTray: false,
       hardwareAcceleration: true,
       micDeviceId: "",
       speakerDeviceId: "",
+      deviceRole: "both",
+      customBackgroundDataUrl: "",
       tieneDiagaUnlocked: false
     },
     aboutTapCount: 0,
@@ -38,6 +46,7 @@
   var halfDuplex = null;
 
   function bindElements() {
+    el.appWindow = document.getElementById("appWindow");
     el.titlebarDrag = document.getElementById("titlebar-drag");
     el.btnWinMin = document.getElementById("btn-win-min");
     el.btnWinMax = document.getElementById("btn-win-max");
@@ -46,7 +55,7 @@
 
     el.screens = {
       home: document.getElementById("screen-home"),
-      broadcastSetup: document.getElementById("screen-broadcast-setup"),
+      broadcastSetup: document.getElementById("screen-broadcaster-setup"),
       broadcastActive: document.getElementById("screen-broadcast-active"),
       viewerSetup: document.getElementById("screen-viewer-setup"),
       viewerLive: document.getElementById("screen-viewer-live")
@@ -59,14 +68,19 @@
     // Broadcaster setup
     el.bModeTabs = Array.prototype.slice.call(document.querySelectorAll(".mode-tab[data-bmode]"));
     el.cameraSelect = document.getElementById("broadcast-camera-select");
-    el.bNetFields = document.getElementById("broadcast-net-fields");
-    el.bBtFields = document.getElementById("broadcast-bt-fields");
-    el.bPin = document.getElementById("broadcast-pin");
-    el.bPort = document.getElementById("broadcast-port");
-    el.btnGenPin = document.getElementById("btn-gen-pin");
-    el.bEndpointLabel = document.getElementById("broadcast-endpoint-label");
-    el.bIpDisplay = document.getElementById("broadcast-ip-display");
-    el.btnCopyEndpoint = document.getElementById("btn-copy-endpoint");
+    el.bPaneLan = document.getElementById("b-pane-lan");
+    el.bPaneRemote = document.getElementById("b-pane-remote");
+    el.bPaneBluetooth = document.getElementById("b-pane-bluetooth");
+    el.bLanPin = document.getElementById("broadcast-lan-pin");
+    el.bLanPort = document.getElementById("broadcast-lan-port");
+    el.btnGenLanPin = document.getElementById("btn-gen-lan-pin");
+    el.bLanIp = document.getElementById("broadcast-lan-ip");
+    el.btnCopyLan = document.getElementById("btn-copy-lan");
+    el.bRemotePin = document.getElementById("broadcast-remote-pin");
+    el.bRemotePort = document.getElementById("broadcast-remote-port");
+    el.btnGenRemotePin = document.getElementById("btn-gen-remote-pin");
+    el.bRemoteIp = document.getElementById("broadcast-remote-ip");
+    el.btnShareRemoteIp = document.getElementById("btn-share-remote-ip");
     el.bBtList = document.getElementById("broadcast-bt-list");
     el.btnBtRefreshB = document.getElementById("btn-bt-refresh-b");
     el.btnStartBroadcast = document.getElementById("btn-start-broadcast");
@@ -74,6 +88,7 @@
     // Hidden TieneDiaga Panel card
     el.tdPanelCard = document.getElementById("td-panel-card");
     el.tdStatusPill = document.getElementById("td-status-pill");
+    el.tdUnpairedForm = document.getElementById("td-unpaired-form");
     el.tdPairCode = document.getElementById("td-pair-code");
     el.btnTdClaim = document.getElementById("btn-td-claim");
     el.tdPairedInfo = document.getElementById("td-paired-info");
@@ -87,19 +102,23 @@
     el.bcActiveFps = document.getElementById("bc-active-fps");
     el.btnStopBroadcast = document.getElementById("btn-stop-broadcast");
 
-    // Viewer setup
+    // Viewer setup (strict mode panes)
     el.vModeTabs = Array.prototype.slice.call(document.querySelectorAll(".mode-tab[data-vmode]"));
-    el.vLanCard = document.getElementById("viewer-lan-card");
+    el.vPaneLan = document.getElementById("v-pane-lan");
+    el.vPaneRemote = document.getElementById("v-pane-remote");
+    el.vPaneBluetooth = document.getElementById("v-pane-bluetooth");
     el.vLanList = document.getElementById("viewer-lan-list");
-    el.vBtCard = document.getElementById("viewer-bt-card");
+    el.vLanHost = document.getElementById("viewer-lan-host");
+    el.vLanPin = document.getElementById("viewer-lan-pin");
+    el.btnViewerConnectLan = document.getElementById("btn-viewer-connect-lan");
+    el.vRemoteHost = document.getElementById("viewer-remote-host");
+    el.btnPasteRemote = document.getElementById("btn-paste-remote");
+    el.vRemotePin = document.getElementById("viewer-remote-pin");
+    el.btnViewerConnectRemote = document.getElementById("btn-viewer-connect-remote");
     el.vBtList = document.getElementById("viewer-bt-list");
     el.btnBtRefreshV = document.getElementById("btn-bt-refresh-v");
-    el.vNetInputs = document.getElementById("viewer-net-inputs");
-    el.vBtSelected = document.getElementById("viewer-bt-selected");
     el.vBtName = document.getElementById("viewer-bt-name");
-    el.vHost = document.getElementById("viewer-host");
-    el.vPin = document.getElementById("viewer-pin");
-    el.btnViewerConnect = document.getElementById("btn-viewer-connect");
+    el.btnViewerConnectBt = document.getElementById("btn-viewer-connect-bt");
 
     // Live viewer
     el.viewerStage = document.getElementById("viewer-stage");
@@ -126,6 +145,10 @@
     // Settings modal
     el.settingsModal = document.getElementById("settings-modal");
     el.btnCloseSettings = document.getElementById("btn-close-settings");
+    el.roleButtons = Array.prototype.slice.call(document.querySelectorAll(".seg-btn[data-role]"));
+    el.bgStatusText = document.getElementById("bg-status-text");
+    el.btnPickBg = document.getElementById("btn-pick-bg");
+    el.btnResetBg = document.getElementById("btn-reset-bg");
     el.setMicSelect = document.getElementById("set-mic-select");
     el.setSpeakerSelect = document.getElementById("set-speaker-select");
     el.setStartWindows = document.getElementById("set-start-windows");
@@ -158,6 +181,62 @@
     return "Kapalı Devre";
   }
 
+  function applyDeviceRole(role) {
+    var normalized = (role === "viewer" || role === "broadcaster") ? role : "both";
+    state.settings.deviceRole = normalized;
+
+    el.roleButtons.forEach(function (btn) {
+      var active = btn.getAttribute("data-role") === normalized;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    el.btnRoleBroadcast.hidden = normalized === "viewer";
+    el.btnRoleViewer.hidden = normalized === "broadcaster";
+  }
+
+  function applyCustomBackground(dataUrl) {
+    var url = typeof dataUrl === "string" ? dataUrl.trim() : "";
+    state.settings.customBackgroundDataUrl = url;
+
+    if (url && /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(url)) {
+      document.documentElement.style.setProperty("--custom-bg-image", 'url("' + url + '")');
+      el.appWindow.classList.add("has-custom-bg");
+      el.bgStatusText.textContent = "Özel arka plan resmi aktif.";
+    } else {
+      document.documentElement.style.setProperty("--custom-bg-image", "none");
+      el.appWindow.classList.remove("has-custom-bg");
+      el.bgStatusText.textContent = "Varsayılan koyu tema aktif.";
+    }
+  }
+
+  function updateTieneDiagaVisibility() {
+    var unlocked = state.settings.tieneDiagaUnlocked === true;
+    var showInBroadcast = unlocked && state.broadcastMode === "remote";
+    el.tdPanelCard.hidden = !showInBroadcast;
+    el.btnHideTdPanel.hidden = !unlocked;
+
+    var paired = state.tieneDiaga.paired === true;
+    el.tdStatusPill.textContent = paired ? "Eşleşti" : "Bağlı Değil";
+    el.tdStatusPill.classList.toggle("is-paired", paired);
+    el.tdUnpairedForm.hidden = paired;
+    el.tdPairedInfo.hidden = !paired;
+    if (paired) {
+      el.tdPairedLabel.textContent = (state.tieneDiaga.deviceLabel || "Panel bağlantısı aktif");
+    }
+  }
+
+  async function refreshTieneDiagaStatus() {
+    try {
+      var res = await bridge.request("tienediaga.status", {});
+      state.tieneDiaga.paired = Boolean(res && res.paired);
+      state.tieneDiaga.deviceLabel = (res && res.deviceLabel) ? (res.deviceLabel + " — Panel bağlantısı aktif") : "Panel bağlantısı aktif";
+    } catch (_) {
+      state.tieneDiaga.paired = false;
+    }
+    updateTieneDiagaVisibility();
+  }
+
   function navigate(target) {
     if (state.screen === "viewerSetup" && target !== "viewerSetup") {
       bridge.send("lan.discoverStop", {});
@@ -169,42 +248,12 @@
     });
 
     if (target === "broadcastSetup") {
+      setBroadcastMode(state.broadcastMode);
       refreshLocalIp();
       refreshMediaDevices();
-      updateTieneDiagaVisibility();
-      if (state.broadcastMode === "bluetooth") {
-        loadBluetoothPaired("broadcast");
-      }
     } else if (target === "viewerSetup") {
-      if (state.viewerMode === "lan") {
-        startLanDiscovery();
-      } else if (state.viewerMode === "bluetooth") {
-        loadBluetoothPaired("viewer");
-      }
+      setViewerMode(state.viewerMode);
     }
-  }
-
-  function updateTieneDiagaVisibility() {
-    var unlocked = Boolean(state.settings.tieneDiagaUnlocked);
-    var showInBroadcast = unlocked && state.broadcastMode === "remote";
-    el.tdPanelCard.hidden = !showInBroadcast;
-    el.btnHideTdPanel.hidden = !unlocked;
-    if (showInBroadcast) {
-      refreshTieneDiagaStatus();
-    }
-  }
-
-  async function refreshTieneDiagaStatus() {
-    try {
-      var res = await bridge.request("tienediaga.status", {});
-      var paired = Boolean(res && res.paired);
-      el.tdStatusPill.textContent = paired ? "Eşleşti" : "Bağlı Değil";
-      el.tdStatusPill.classList.toggle("is-paired", paired);
-      el.tdPairedInfo.hidden = !paired;
-      if (paired) {
-        el.tdPairedLabel.textContent = (res.deviceLabel || "Windows Cihazı") + " panel ile eşleştirildi.";
-      }
-    } catch (_) {}
   }
 
   async function loadSettings() {
@@ -212,12 +261,18 @@
       var loaded = await bridge.request("settings.get", {});
       if (loaded && typeof loaded === "object") {
         state.settings = Object.assign({}, state.settings, loaded);
+        // Never auto-unlock unless explicitly persisted true
+        state.settings.tieneDiagaUnlocked = loaded.tieneDiagaUnlocked === true;
       }
-    } catch (_) {}
+    } catch (_) {
+      state.settings.tieneDiagaUnlocked = false;
+    }
 
     el.setStartWindows.checked = Boolean(state.settings.startWithWindows);
     el.setMinimizeTray.checked = Boolean(state.settings.minimizeToTray);
     el.setHwAccel.checked = state.settings.hardwareAcceleration !== false;
+    applyDeviceRole(state.settings.deviceRole);
+    applyCustomBackground(state.settings.customBackgroundDataUrl);
     updateTieneDiagaVisibility();
   }
 
@@ -228,12 +283,12 @@
     } catch (err) {
       showToast(err.message || "Ayarlar kaydedilemedi.");
     }
+    applyDeviceRole(state.settings.deviceRole);
     updateTieneDiagaVisibility();
   }
 
   async function refreshMediaDevices() {
     var devices = await media.enumerateDevices();
-
     populateSelect(el.cameraSelect, devices.cameras, "Varsayılan Kamera", "");
     populateSelect(el.setMicSelect, devices.microphones, "Sistem Varsayılanı", state.settings.micDeviceId);
     populateSelect(el.setSpeakerSelect, devices.speakers, "Sistem Varsayılanı", state.settings.speakerDeviceId);
@@ -262,18 +317,21 @@
     try {
       var res = await bridge.request("lan.getLocalIp", {});
       state.localIp = (res && res.ip) || "127.0.0.1";
-      var port = el.bPort.value || (res && res.port) || 41891;
-      el.bIpDisplay.textContent = state.localIp + ":" + port;
+      var lanPort = el.bLanPort.value || (res && res.port) || 41890;
+      var remPort = el.bRemotePort.value || (res && res.port) || 41890;
+      el.bLanIp.textContent = state.localIp + ":" + lanPort;
+      el.bRemoteIp.textContent = state.localIp + ":" + remPort;
     } catch (_) {
-      el.bIpDisplay.textContent = "IP alınamadı";
+      el.bLanIp.textContent = "IP alınamadı";
+      el.bRemoteIp.textContent = "IP alınamadı";
     }
   }
 
-  function generateRandomPin() {
-    var pin = String(Math.floor(100000 + Math.random() * 900000));
-    el.bPin.value = pin;
+  function generateRandomPin(inputEl) {
+    inputEl.value = String(Math.floor(100000 + Math.random() * 900000));
   }
 
+  // Strict Broadcaster Mode Isolation
   function setBroadcastMode(mode) {
     state.broadcastMode = mode;
     el.bModeTabs.forEach(function (tab) {
@@ -282,19 +340,22 @@
       tab.setAttribute("aria-selected", active ? "true" : "false");
     });
 
-    var isBt = mode === "bluetooth";
-    el.bNetFields.hidden = isBt;
-    el.bBtFields.hidden = !isBt;
-    el.bEndpointLabel.textContent = mode === "remote" ? "Uzaktan Erişim Adresi (IP:Port)" : "Yerel Ağ Adresi (LAN)";
+    el.bPaneLan.hidden = mode !== "lan";
+    el.bPaneRemote.hidden = mode !== "remote";
+    el.bPaneBluetooth.hidden = mode !== "bluetooth";
 
     updateTieneDiagaVisibility();
-    if (isBt) {
+    if (mode === "remote" && state.settings.tieneDiagaUnlocked === true) {
+      refreshTieneDiagaStatus();
+    }
+    if (mode === "bluetooth") {
       loadBluetoothPaired("broadcast");
     } else {
       refreshLocalIp();
     }
   }
 
+  // Strict Viewer Mode Isolation
   function setViewerMode(mode) {
     if (state.viewerMode === "lan" && mode !== "lan") {
       bridge.send("lan.discoverStop", {});
@@ -307,16 +368,13 @@
       tab.setAttribute("aria-selected", active ? "true" : "false");
     });
 
-    var isLan = mode === "lan";
-    var isBt = mode === "bluetooth";
-    el.vLanCard.hidden = !isLan;
-    el.vBtCard.hidden = !isBt;
-    el.vNetInputs.hidden = isBt;
-    el.vBtSelected.hidden = !isBt;
+    el.vPaneLan.hidden = mode !== "lan";
+    el.vPaneRemote.hidden = mode !== "remote";
+    el.vPaneBluetooth.hidden = mode !== "bluetooth";
 
-    if (isLan) {
+    if (mode === "lan") {
       startLanDiscovery();
-    } else if (isBt) {
+    } else if (mode === "bluetooth") {
       loadBluetoothPaired("viewer");
     }
   }
@@ -346,14 +404,19 @@
         var btn = document.createElement("button");
         btn.type = "button";
         btn.className = "peer-item";
-        var id = dev.id || dev.address || dev.name;
+        var addr = dev.address || dev.id || "";
+        var name = dev.name || "Bluetooth Cihazı";
+
+        if (target === "viewer" && state.vSelectedBtAddress && state.vSelectedBtAddress === addr) {
+          btn.classList.add("is-selected");
+        }
 
         var left = document.createElement("div");
         var title = document.createElement("strong");
-        title.textContent = dev.name || "Bluetooth Cihazı";
+        title.textContent = name;
         var sub = document.createElement("span");
         sub.className = "peer-sub mono";
-        sub.textContent = dev.address || id;
+        sub.textContent = addr;
         left.appendChild(title);
         left.appendChild(sub);
 
@@ -364,7 +427,7 @@
         btn.appendChild(left);
         btn.appendChild(badge);
 
-        btn.addEventListener("click", function () {
+        function selectBtItem() {
           var siblings = container.querySelectorAll(".peer-item");
           siblings.forEach(function (s) { s.classList.remove("is-selected"); });
           btn.classList.add("is-selected");
@@ -372,10 +435,21 @@
           if (target === "broadcast") {
             state.selectedBtBroadcast = dev;
           } else {
-            state.selectedBtViewer = dev;
-            el.vBtName.textContent = (dev.name || "Bluetooth") + " (" + (dev.address || id) + ")";
+            // ONLY update Bluetooth state — NEVER touch Remote IP:Port input!
+            state.vSelectedBtAddress = addr;
+            state.vSelectedBtName = name;
+            state.vSelectedBtDevice = dev;
+            el.vBtName.textContent = name + (addr ? " (" + addr + ")" : "");
           }
-        });
+        }
+
+        btn.addEventListener("click", selectBtItem);
+        if (target === "viewer") {
+          btn.addEventListener("dblclick", function () {
+            selectBtItem();
+            connectToStream();
+          });
+        }
 
         container.appendChild(btn);
       });
@@ -408,7 +482,7 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "peer-item";
-      var endpoint = peer.ip + ":" + (peer.port || 41891);
+      var endpoint = peer.ip + ":" + (peer.port || 41890);
 
       var left = document.createElement("div");
       var title = document.createElement("strong");
@@ -427,8 +501,8 @@
       btn.appendChild(right);
 
       btn.addEventListener("click", function () {
-        el.vHost.value = endpoint;
-        if (peer.pin) el.vPin.value = peer.pin;
+        el.vLanHost.value = endpoint;
+        if (peer.pin) el.vLanPin.value = peer.pin;
         showToast(title.textContent + " seçildi.");
       });
 
@@ -443,8 +517,12 @@
       return;
     }
 
-    var pin = (el.bPin.value || "").trim() || "482910";
-    var port = Number(el.bPort.value) || 41891;
+    var pin = state.broadcastMode === "remote"
+      ? ((el.bRemotePin.value || "").trim() || "482910")
+      : ((el.bLanPin.value || "").trim() || "482910");
+    var port = state.broadcastMode === "remote"
+      ? (Number(el.bRemotePort.value) || 41890)
+      : (Number(el.bLanPort.value) || 41890);
     var cameraId = el.cameraSelect.value || "";
 
     el.btnStartBroadcast.disabled = true;
@@ -502,27 +580,48 @@
   }
 
   // Viewer Connect / Disconnect & Frame Rendering
-  async function connectViewer() {
+  async function connectToStream() {
     var payload = { mode: state.viewerMode };
 
     if (state.viewerMode === "bluetooth") {
-      if (!state.selectedBtViewer) {
+      if (!state.vSelectedBtAddress && !state.vSelectedBtName) {
         showToast("Lütfen eşleştirilmiş bir Bluetooth cihazı seçin.");
         return;
       }
-      payload.bluetoothDevice = state.selectedBtViewer;
-    } else {
-      var host = (el.vHost.value || "").trim();
-      var pin = (el.vPin.value || "").trim();
-      if (!host) {
-        showToast("Lütfen hedef IP:Port adresini girin.");
+      payload.bluetoothAddress = state.vSelectedBtAddress;
+      payload.bluetoothName = state.vSelectedBtName;
+      payload.bluetoothDevice = state.vSelectedBtDevice || {
+        address: state.vSelectedBtAddress,
+        name: state.vSelectedBtName
+      };
+    } else if (state.viewerMode === "lan") {
+      var lanEndpoint = (el.vLanHost.value || "").trim();
+      var lanPin = (el.vLanPin.value || "").trim();
+      if (!lanEndpoint) {
+        showToast("Lütfen yerel ağdaki bir yayıncıyı seçin veya IP:Port girin.");
         return;
       }
-      payload.host = host;
-      payload.pin = pin;
+      payload.endpoint = lanEndpoint;
+      payload.ipPort = lanEndpoint;
+      payload.host = lanEndpoint;
+      payload.pin = lanPin;
+    } else {
+      // Remote mode: always read directly from DOM input .value.trim()
+      var remoteEndpoint = (el.vRemoteHost.value || "").trim();
+      var remotePin = (el.vRemotePin.value || "").trim();
+      if (!remoteEndpoint) {
+        showToast("Lütfen hedef Uzak IP:Port adresini girin.");
+        return;
+      }
+      payload.endpoint = remoteEndpoint;
+      payload.ipPort = remoteEndpoint;
+      payload.host = remoteEndpoint;
+      payload.pin = remotePin;
     }
 
-    el.btnViewerConnect.disabled = true;
+    el.btnViewerConnectLan.disabled = true;
+    el.btnViewerConnectRemote.disabled = true;
+    el.btnViewerConnectBt.disabled = true;
     try {
       await bridge.request("viewer.connect", payload);
       state.viewerConnected = true;
@@ -537,7 +636,6 @@
       el.dockFlash.classList.remove("is-active");
       el.dockFlash.setAttribute("aria-pressed", "false");
       el.dockBtQualityLabel.textContent = "SD";
-      // Bluetooth-only SD/HD toggle button
       el.dockBtQuality.hidden = state.viewerMode !== "bluetooth";
 
       el.hudModeLabel.textContent = modeLabel(state.viewerMode);
@@ -554,7 +652,9 @@
     } catch (err) {
       showToast(err.message || "Bağlantı kurulamadı.");
     } finally {
-      el.btnViewerConnect.disabled = false;
+      el.btnViewerConnectLan.disabled = false;
+      el.btnViewerConnectRemote.disabled = false;
+      el.btnViewerConnectBt.disabled = false;
     }
   }
 
@@ -649,7 +749,7 @@
       state.aboutTapCount = 0;
     }, 3000);
 
-    if (state.settings.tieneDiagaUnlocked) return;
+    if (state.settings.tieneDiagaUnlocked === true) return;
 
     state.aboutTapCount += 1;
 
@@ -691,18 +791,37 @@
         setBroadcastMode(tab.getAttribute("data-bmode"));
       });
     });
-    el.btnGenPin.addEventListener("click", generateRandomPin);
-    el.bPort.addEventListener("change", refreshLocalIp);
-    el.btnCopyEndpoint.addEventListener("click", function () {
-      var text = el.bIpDisplay.textContent + " (PIN: " + el.bPin.value + ")";
+    el.btnGenLanPin.addEventListener("click", function () {
+      generateRandomPin(el.bLanPin);
+    });
+    el.btnGenRemotePin.addEventListener("click", function () {
+      generateRandomPin(el.bRemotePin);
+    });
+    el.bLanPort.addEventListener("change", refreshLocalIp);
+    el.bRemotePort.addEventListener("change", refreshLocalIp);
+
+    el.btnCopyLan.addEventListener("click", function () {
+      var text = el.bLanIp.textContent + " (PIN: " + el.bLanPin.value + ")";
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
-          showToast("Bağlantı adresi ve PIN panoya kopyalandı.");
+          showToast("Yerel ağ adresi ve PIN kopyalandı.");
         }).catch(function () {
           showToast("Panoya kopyalanamadı.");
         });
       }
     });
+
+    el.btnShareRemoteIp.addEventListener("click", function () {
+      var text = el.bRemoteIp.textContent + " (PIN: " + el.bRemotePin.value + ")";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          showToast("Uzak IP:Port ve PIN panoya kopyalandı.");
+        }).catch(function () {
+          showToast("Panoya kopyalanamadı.");
+        });
+      }
+    });
+
     el.btnBtRefreshB.addEventListener("click", function () {
       loadBluetoothPaired("broadcast");
     });
@@ -721,7 +840,7 @@
         await bridge.request("tienediaga.pairClaim", { code: code });
         el.tdPairCode.value = "";
         showToast("TieneDiaga panel eşleştirmesi tamamlandı.");
-        refreshTieneDiagaStatus();
+        await refreshTieneDiagaStatus();
       } catch (err) {
         showToast(err.message || "Panel eşleştirme başarısız.");
       } finally {
@@ -734,7 +853,7 @@
       try {
         await bridge.request("tienediaga.unpair", {});
         showToast("TieneDiaga panel eşleşmesi kaldırıldı.");
-        refreshTieneDiagaStatus();
+        await refreshTieneDiagaStatus();
       } catch (err) {
         showToast(err.message || "Eşleşme kaldırılamadı.");
       } finally {
@@ -751,7 +870,24 @@
     el.btnBtRefreshV.addEventListener("click", function () {
       loadBluetoothPaired("viewer");
     });
-    el.btnViewerConnect.addEventListener("click", connectViewer);
+    el.btnPasteRemote.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(function (txt) {
+          var clean = (txt || "").trim();
+          if (!clean) return;
+          var match = clean.match(/([0-9a-zA-Z.:_-]+:\d{2,5})/);
+          el.vRemoteHost.value = match ? match[1] : clean;
+          var pinMatch = clean.match(/PIN[:\s]+(\d{4,8})/i);
+          if (pinMatch) el.vRemotePin.value = pinMatch[1];
+          showToast("Panodan yapıştırıldı.");
+        }).catch(function () {
+          showToast("Pano okunamadı.");
+        });
+      }
+    });
+    el.btnViewerConnectLan.addEventListener("click", connectToStream);
+    el.btnViewerConnectRemote.addEventListener("click", connectToStream);
+    el.btnViewerConnectBt.addEventListener("click", connectToStream);
 
     // Live viewer dock controls
     halfDuplex = media.createHalfDuplexAudio(function (audioState) {
@@ -832,6 +968,44 @@
       }
     });
 
+    // Device Role Segmented Control
+    el.roleButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var role = btn.getAttribute("data-role") || "both";
+        saveSettings({ deviceRole: role });
+        showToast("Cihaz rolü güncellendi.");
+      });
+    });
+
+    // Background Image Picker & Reset
+    el.btnPickBg.addEventListener("click", async function () {
+      el.btnPickBg.disabled = true;
+      try {
+        var res = await bridge.request("settings.pickBackground", {});
+        if (res && !res.cancelled && res.customBackgroundDataUrl) {
+          applyCustomBackground(res.customBackgroundDataUrl);
+          showToast("Arka plan resmi güncellendi.");
+        }
+      } catch (err) {
+        showToast(err.message || "Arka plan resmi seçilemedi.");
+      } finally {
+        el.btnPickBg.disabled = false;
+      }
+    });
+
+    el.btnResetBg.addEventListener("click", async function () {
+      el.btnResetBg.disabled = true;
+      try {
+        await bridge.request("settings.resetBackground", {});
+        applyCustomBackground("");
+        showToast("Arka plan varsayılana sıfırlandı.");
+      } catch (err) {
+        showToast(err.message || "Arka plan sıfırlanamadı.");
+      } finally {
+        el.btnResetBg.disabled = false;
+      }
+    });
+
     el.setStartWindows.addEventListener("change", function () {
       saveSettings({ startWithWindows: el.setStartWindows.checked });
     });
@@ -873,10 +1047,10 @@
         var res = await bridge.request("ota.check", {});
         if (res && res.updateAvailable) {
           el.otaStatusText.textContent = "Yeni sürüm bulundu.";
-          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.0.1");
+          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.1.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.0.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.1.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -904,7 +1078,7 @@
 
     bridge.on("lan.peerFound", function (peer) {
       if (!peer || !peer.ip) return;
-      state.lanPeers.set(peer.ip + ":" + (peer.port || 41891), peer);
+      state.lanPeers.set(peer.ip + ":" + (peer.port || 41890), peer);
       renderLanPeers();
     });
 

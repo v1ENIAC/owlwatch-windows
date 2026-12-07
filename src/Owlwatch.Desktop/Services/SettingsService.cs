@@ -8,6 +8,7 @@ namespace Owlwatch.Desktop.Services;
 
 public sealed class SettingsService
 {
+    public const long MaxBackgroundDataUrlBytes = 4L * 1024L * 1024L;
     private const string RunRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "OwlwatchDesktop";
 
@@ -62,6 +63,78 @@ public sealed class SettingsService
 
         ApplyStartupRegistry(sanitized.LaunchAtStartup);
         return sanitized;
+    }
+
+    public string SetCustomBackgroundPath(string savedFilePath)
+    {
+        AppSettings updated = Get();
+        updated.CustomBackgroundPath = savedFilePath;
+        Save(updated);
+        return ReadCustomBackgroundDataUrl(savedFilePath);
+    }
+
+    public void ResetCustomBackground()
+    {
+        AppSettings current = Get();
+        string oldPath = current.CustomBackgroundPath;
+        current.CustomBackgroundPath = "";
+        Save(current);
+
+        try
+        {
+            string appDir = Path.GetFullPath(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Owlwatch"));
+            if (!string.IsNullOrWhiteSpace(oldPath) && File.Exists(oldPath))
+            {
+                string fullOld = Path.GetFullPath(oldPath);
+                if (fullOld.StartsWith(appDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(fullOld);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore file cleanup race.
+        }
+    }
+
+    public static string ReadCustomBackgroundDataUrl(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return "";
+        }
+
+        try
+        {
+            var info = new FileInfo(filePath);
+            if (info.Length is <= 0 or > MaxBackgroundDataUrlBytes)
+            {
+                return "";
+            }
+
+            string ext = info.Extension.ToLowerInvariant();
+            string? mime = ext switch
+            {
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".webp" => "image/webp",
+                _ => null
+            };
+            if (mime is null)
+            {
+                return "";
+            }
+
+            byte[] bytes = File.ReadAllBytes(filePath);
+            return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     private AppSettings LoadInternal()

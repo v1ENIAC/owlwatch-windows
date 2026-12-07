@@ -1,4 +1,8 @@
-/* Owlwatch Windows Desktop (.exe) — 100% Offline, Zero CDN */
+/* Owlwatch Windows Desktop (.exe) v1.1.0 — 100% Offline, Zero CDN */
+[hidden] {
+  display: none !important;
+}
+
 :root {
   --bg: #060e1a;
   --card: #0c1829;
@@ -16,6 +20,7 @@
   --blackout: #000000;
   --radius: 14px;
   --radius-sm: 9px;
+  --custom-bg-image: none;
   --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 }
@@ -82,6 +87,15 @@ select:focus-visible,
     radial-gradient(circle at 12% 95%, rgba(94, 242, 140, 0.06), transparent 36%),
     var(--bg);
   position: relative;
+}
+
+.win-window.has-custom-bg {
+  background-image:
+    linear-gradient(180deg, rgba(6, 14, 26, 0.72), rgba(6, 14, 26, 0.86)),
+    var(--custom-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 /* Custom Titlebar */
@@ -193,10 +207,6 @@ select:focus-visible,
   padding: 28px 34px;
 }
 
-.screen[hidden] {
-  display: none;
-}
-
 /* Pulse Dots */
 .pulse-dot {
   display: inline-block;
@@ -234,7 +244,7 @@ select:focus-visible,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 28px;
+  gap: 24px;
 }
 
 .home-hero {
@@ -259,13 +269,16 @@ select:focus-visible,
 }
 
 .role-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(260px, 340px));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 18px;
-  width: min(100%, 700px);
+  width: min(100%, 720px);
 }
 
 .role-card {
+  flex: 1 1 280px;
+  max-width: 345px;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -273,7 +286,8 @@ select:focus-visible,
   padding: 24px;
   border-radius: 16px;
   border: 1px solid var(--border);
-  background: var(--card);
+  background: rgba(12, 24, 41, 0.92);
+  backdrop-filter: blur(8px);
   color: var(--text);
   cursor: pointer;
   transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
@@ -350,10 +364,17 @@ select:focus-visible,
   font-family: var(--font-mono);
   font-size: 0.74rem;
   color: var(--text-muted);
-  background: var(--card);
+  background: rgba(12, 24, 41, 0.88);
   border: 1px solid var(--border);
   padding: 5px 11px;
   border-radius: 999px;
+}
+
+.version-footer {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  opacity: 0.85;
 }
 
 /* Setup Screens */
@@ -361,7 +382,7 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 980px;
+  max-width: 960px;
   margin-inline: auto;
   width: 100%;
 }
@@ -431,8 +452,12 @@ select:focus-visible,
   align-items: start;
 }
 
+.setup-grid-single {
+  grid-template-columns: minmax(0, 560px);
+}
+
 .setup-card {
-  background: var(--card);
+  background: rgba(12, 24, 41, 0.94);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 20px;
@@ -444,6 +469,12 @@ select:focus-visible,
 .setup-card h3 {
   margin: 0;
   font-size: 1.04rem;
+}
+
+.mode-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .form-group {
@@ -623,6 +654,7 @@ select:focus-visible,
   font-size: 0.88rem;
   padding: 9px 16px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 
@@ -841,10 +873,6 @@ select:focus-visible,
   font-weight: 600;
 }
 
-.mic-banner[hidden] {
-  display: none;
-}
-
 .viewer-waiting {
   position: absolute;
   inset: 0;
@@ -855,10 +883,6 @@ select:focus-visible,
   text-align: center;
   gap: 8px;
   background: rgba(6, 14, 26, 0.84);
-}
-
-.viewer-waiting[hidden] {
-  display: none;
 }
 
 .viewer-waiting h3 {
@@ -921,10 +945,6 @@ select:focus-visible,
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.dock-btn[hidden] {
-  display: none;
-}
-
 .dock-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
@@ -971,12 +991,8 @@ select:focus-visible,
   padding: 20px;
 }
 
-.modal-backdrop[hidden] {
-  display: none;
-}
-
 .modal-card {
-  width: min(100%, 500px);
+  width: min(100%, 520px);
   max-height: 86vh;
   display: flex;
   flex-direction: column;
@@ -1033,6 +1049,55 @@ select:focus-visible,
   margin: 0;
   font-size: 0.9rem;
   color: var(--cyan);
+}
+
+/* Segmented Control (Device Role) */
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.seg-btn {
+  padding: 8px 6px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.is-active {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+/* Custom Background Picker Box */
+.bg-picker-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.bg-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Toggle Switch */
@@ -1161,6 +1226,14 @@ select:focus-visible,
   border-top: 1px solid var(--border);
 }
 
+.modal-footer-ver {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  padding-top: 4px;
+}
+
 /* Global Toast */
 .app-toast {
   position: fixed;
@@ -1177,15 +1250,7 @@ select:focus-visible,
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
 }
 
-.app-toast[hidden] {
-  display: none;
-}
-
 @media (max-width: 720px) {
-  .role-grid {
-    grid-template-columns: 1fr;
-  }
-
   .screen {
     padding: 18px;
   }

@@ -13,6 +13,7 @@ public partial class MainWindow : System.Windows.Window, IWindowBridgeHost
 {
     private const string VirtualHostName = "appassets.owlwatch.local";
     private const string AppOriginPrefix = "https://appassets.owlwatch.local/";
+    private const long MaxBackgroundFileBytes = 8L * 1024L * 1024L;
 
     private readonly SettingsService _settingsService;
     private readonly TrayService _trayService;
@@ -215,6 +216,56 @@ public partial class MainWindow : System.Windows.Window, IWindowBridgeHost
     public void CloseOrHideWindow()
     {
         Dispatcher.Invoke(Close);
+    }
+
+    public string? PickBackgroundImageFile()
+    {
+        return Dispatcher.Invoke(() =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Arka Plan Resmi Seç",
+                Filter = "Resim Dosyaları|*.png;*.jpg;*.jpeg;*.webp",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FileName))
+            {
+                return null;
+            }
+
+            var sourceInfo = new FileInfo(dialog.FileName);
+            if (!sourceInfo.Exists || sourceInfo.Length <= 0)
+            {
+                throw new InvalidOperationException("Seçilen resim dosyası okunamadı.");
+            }
+
+            if (sourceInfo.Length > MaxBackgroundFileBytes)
+            {
+                throw new InvalidOperationException("Arka plan resmi en fazla 8 MB olabilir.");
+            }
+
+            string ext = sourceInfo.Extension.ToLowerInvariant();
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp"))
+            {
+                throw new InvalidOperationException("Yalnızca PNG, JPG veya WEBP resimleri desteklenir.");
+            }
+
+            string appDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Owlwatch");
+            Directory.CreateDirectory(appDir);
+
+            foreach (string oldFile in Directory.GetFiles(appDir, "custom-bg.*"))
+            {
+                try { File.Delete(oldFile); } catch { }
+            }
+
+            string destPath = Path.Combine(appDir, $"custom-bg{ext}");
+            File.Copy(sourceInfo.FullName, destPath, overwrite: true);
+            return destPath;
+        });
     }
 
     public void PostJsonToWeb(string json)

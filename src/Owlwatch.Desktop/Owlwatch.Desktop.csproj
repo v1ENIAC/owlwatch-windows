@@ -9,11 +9,16 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>Owlwatch</AssemblyName>
     <RootNamespace>Owlwatch.Desktop</RootNamespace>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
-    <Product>Owlwatch Desktop</Product>
-    <Company>TieneDiaga</Company>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
+    <Company>ProjectTieneDiaga</Company>
+    <Authors>ProjectTieneDiaga</Authors>
+    <Product>Owlwatch</Product>
+    <Copyright>Copyright © 2026 ProjectTieneDiaga</Copyright>
+    <AssemblyTitle>Owlwatch</AssemblyTitle>
+    <Description>Owlwatch — ProjectTieneDiaga</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <ApplicationIcon>Assets\owlwatch.ico</ApplicationIcon>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

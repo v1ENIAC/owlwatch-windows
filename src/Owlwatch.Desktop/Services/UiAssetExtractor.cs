@@ -18,7 +18,7 @@ public static class UiAssetExtractor
         }
 
         Assembly assembly = Assembly.GetExecutingAssembly();
-        string version = assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        string version = assembly.GetName().Version?.ToString(3) ?? "1.1.0";
         string targetRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Owlwatch",

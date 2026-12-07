@@ -4,6 +4,9 @@ namespace Owlwatch.Desktop.Models;
 
 public sealed class AppSettings
 {
+    [JsonPropertyName("deviceRole")]
+    public string DeviceRole { get; set; } = "both";
+
     [JsonPropertyName("defaultRole")]
     public string DefaultRole { get; set; } = "both";
 
@@ -12,6 +15,12 @@ public sealed class AppSettings
 
     [JsonPropertyName("defaultCameraId")]
     public string DefaultCameraId { get; set; } = "";
+
+    [JsonPropertyName("customBackgroundPath")]
+    public string CustomBackgroundPath { get; set; } = "";
+
+    [JsonPropertyName("tieneDiagaUnlocked")]
+    public bool TieneDiagaUnlocked { get; set; } = false;
 
     [JsonPropertyName("launchAtStartup")]
     public bool LaunchAtStartup { get; set; } = false;
@@ -33,7 +42,10 @@ public sealed class AppSettings
 
     public AppSettings Sanitize()
     {
-        string role = DefaultRole?.Trim().ToLowerInvariant() ?? "both";
+        string rawRole = !string.IsNullOrWhiteSpace(DeviceRole)
+            ? DeviceRole
+            : DefaultRole;
+        string role = rawRole?.Trim().ToLowerInvariant() ?? "both";
         if (role is not ("viewer" or "broadcaster" or "both"))
         {
             role = "both";
@@ -53,9 +65,12 @@ public sealed class AppSettings
 
         return new AppSettings
         {
+            DeviceRole = role,
             DefaultRole = role,
             DefaultQuality = quality,
             DefaultCameraId = (DefaultCameraId ?? "").Trim(),
+            CustomBackgroundPath = (CustomBackgroundPath ?? "").Trim(),
+            TieneDiagaUnlocked = TieneDiagaUnlocked,
             LaunchAtStartup = LaunchAtStartup,
             MinimizeToTray = MinimizeToTray,
             HardwareAcceleration = HardwareAcceleration,

@@ -12,11 +12,16 @@ public interface IWindowBridgeHost
     void MinimizeWindow();
     void ToggleMaximizeWindow();
     void CloseOrHideWindow();
+    string? PickBackgroundImageFile();
     void PostJsonToWeb(string json);
 }
 
 public sealed class WebBridgeRouter : IDisposable
 {
+    public const string AppVersion = "1.1.0";
+    public const string AppPublisher = "ProjectTieneDiaga";
+    public const string AppLicense = "MIT";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -142,14 +147,54 @@ public sealed class WebBridgeRouter : IDisposable
                 return new { ok = true };
 
             case "settings.get":
-                return _settingsService.Get();
+                return BuildSettingsResponse(_settingsService.Get());
 
             case "settings.save":
             {
+                AppSettings existing = _settingsService.Get();
                 AppSettings incoming = payload.HasValue
                     ? JsonSerializer.Deserialize<AppSettings>(payload.Value.GetRawText(), JsonOptions) ?? new AppSettings()
                     : new AppSettings();
-                return _settingsService.Save(incoming);
+
+                if (!HasProperty(payload, "customBackgroundPath") && !string.IsNullOrWhiteSpace(existing.CustomBackgroundPath))
+                {
+                    incoming.CustomBackgroundPath = existing.CustomBackgroundPath;
+                }
+
+                if (!HasProperty(payload, "deviceRole") && HasProperty(payload, "defaultRole"))
+                {
+                    incoming.DeviceRole = incoming.DefaultRole;
+                }
+
+                AppSettings saved = _settingsService.Save(incoming);
+                return BuildSettingsResponse(saved);
+            }
+
+            case "settings.pickBackground":
+            {
+                string? savedPath = _host.PickBackgroundImageFile();
+                if (string.IsNullOrWhiteSpace(savedPath))
+                {
+                    return new { cancelled = true };
+                }
+
+                string dataUrl = _settingsService.SetCustomBackgroundPath(savedPath);
+                return new
+                {
+                    cancelled = false,
+                    path = savedPath,
+                    customBackgroundDataUrl = dataUrl
+                };
+            }
+
+            case "settings.resetBackground":
+            {
+                _settingsService.ResetCustomBackground();
+                return new
+                {
+                    reset = true,
+                    customBackgroundDataUrl = ""
+                };
             }
 
             case "bt.listPaired":
@@ -192,7 +237,7 @@ public sealed class WebBridgeRouter : IDisposable
 
             case "tienediaga.pairClaim":
             {
-                string code = ReadString(payload, "code");
+                string code = ReadFirstString(payload, ["code", "pairCode"]);
                 string deviceName = ReadString(payload, "deviceName", Environment.MachineName);
                 string origin = _settingsService.Get().TieneDiagaOrigin;
                 return await _relayService.ClaimPairCodeAsync(origin, code, deviceName).ConfigureAwait(false);
@@ -228,6 +273,29 @@ public sealed class WebBridgeRouter : IDisposable
             default:
                 throw new NotSupportedException($"Desteklenmeyen köprü komutu: {type}");
         }
+    }
+
+    private static object BuildSettingsResponse(AppSettings s)
+    {
+        return new
+        {
+            deviceRole = s.DeviceRole,
+            defaultRole = s.DefaultRole,
+            defaultQuality = s.DefaultQuality,
+            defaultCameraId = s.DefaultCameraId,
+            customBackgroundPath = s.CustomBackgroundPath,
+            customBackgroundDataUrl = SettingsService.ReadCustomBackgroundDataUrl(s.CustomBackgroundPath),
+            tieneDiagaUnlocked = s.TieneDiagaUnlocked,
+            launchAtStartup = s.LaunchAtStartup,
+            minimizeToTray = s.MinimizeToTray,
+            hardwareAcceleration = s.HardwareAcceleration,
+            autoCheckUpdates = s.AutoCheckUpdates,
+            lanPort = s.LanPort,
+            tieneDiagaOrigin = s.TieneDiagaOrigin,
+            appVersion = AppVersion,
+            publisher = AppPublisher,
+            license = AppLicense
+        };
     }
 
     private object HandleBroadcastStart(JsonElement? payload)
@@ -334,7 +402,25 @@ public sealed class WebBridgeRouter : IDisposable
     private object HandleViewerConnect(JsonElement? payload)
     {
         string mode = ReadString(payload, "mode", "local").ToLowerInvariant();
-        string endpoint = ReadString(payload, "endpoint");
+        if (mode == "bluetooth")
+        {
+            string btAddress = ReadFirstString(payload, ["btAddress", "address"]).Trim();
+            string btName = ReadFirstString(payload, ["btName", "name"]).Trim();
+            if (string.IsNullOrWhiteSpace(btAddress) && string.IsNullOrWhiteSpace(btName))
+            {
+                throw new ArgumentException("Bluetooth bağlantısı için bir cihaz seçmelisiniz.");
+            }
+
+            return new
+            {
+                connected = true,
+                mode = "bluetooth",
+                btName = string.IsNullOrWhiteSpace(btName) ? btAddress : btName,
+                btAddress
+            };
+        }
+
+        string endpoint = ReadFirstString(payload, ["endpoint", "ipPort"]);
         string pin = ReadString(payload, "pin");
         int defaultPort = _settingsService.Get().LanPort;
 
@@ -344,7 +430,7 @@ public sealed class WebBridgeRouter : IDisposable
 
     private async Task<object> HandleViewerCommandAsync(JsonElement? payload)
     {
-        string cmdType = ReadString(payload, "type").ToLowerInvariant();
+        string cmdType = ReadFirstString(payload, ["type", "cmd"]).ToLowerInvariant();
         if (cmdType is not ("flash" or "disconnect" or "quality"))
         {
             throw new ArgumentException($"Geçersiz izleyici komutu: {cmdType}");
@@ -390,6 +476,26 @@ public sealed class WebBridgeRouter : IDisposable
             Payload = payload
         };
         _host.PostJsonToWeb(JsonSerializer.Serialize(ev));
+    }
+
+    private static bool HasProperty(JsonElement? payload, string key)
+    {
+        return payload.HasValue &&
+               payload.Value.ValueKind == JsonValueKind.Object &&
+               payload.Value.TryGetProperty(key, out _);
+    }
+
+    private static string ReadFirstString(JsonElement? payload, string[] keys, string fallback = "")
+    {
+        foreach (string key in keys)
+        {
+            string val = ReadString(payload, key);
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                return val;
+            }
+        }
+        return fallback;
     }
 
     private static string ReadString(JsonElement? payload, string key, string fallback = "")
