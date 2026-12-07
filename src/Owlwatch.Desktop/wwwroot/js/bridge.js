@@ -28,6 +28,12 @@
     pinRemoteSettings: false,
     pinnedRemotePin: "",
     pinnedRemoteEndpoint: "",
+    imageEnhancementEnabled: true,
+    imageEnhancementPreset: "balanced",
+    imageEnhancementSharpness: 60,
+    imageEnhancementDenoise: 40,
+    imageEnhancementLowLight: 35,
+    imageEnhancementAllQualities: true,
     tieneDiagaUnlocked: false
   };
   var mockTdPaired = false;
@@ -167,7 +173,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.6.0", latestVersion: "1.6.0", updateAvailable: false };
+        return { currentVersion: "1.7.0", latestVersion: "1.7.0", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:

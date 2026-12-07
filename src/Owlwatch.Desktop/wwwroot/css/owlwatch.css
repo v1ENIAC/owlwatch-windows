@@ -1,4 +1,4 @@
-/* Owlwatch Windows Desktop (.exe) v1.6.0 — 100% Offline, Zero CDN */
+/* Owlwatch Windows Desktop (.exe) v1.7.0 — 100% Offline, Zero CDN */
 [hidden] {
   display: none !important;
 }
@@ -1372,7 +1372,7 @@ select:focus-visible,
   }
 }
 
-/* v1.6.0 Modal-Based Bluetooth UI */
+/* v1.7.0 Modal-Based Bluetooth UI */
 .bt-viewer-shell {
   display: flex;
   flex-direction: column;
@@ -1488,4 +1488,58 @@ select:focus-visible,
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* v1.7.0 AI / GPU Image Enhancement Controls & HUD */
+.hud-ai {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(0, 216, 255, 0.45);
+}
+
+#dock-ai-enhance.is-active {
+  background: linear-gradient(135deg, rgba(0, 216, 255, 0.18), rgba(139, 92, 246, 0.22));
+  border-color: rgba(0, 216, 255, 0.5);
+  color: #bae6fd;
+}
+
+.ai-enhance-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.ai-enhance-controls.is-disabled {
+  opacity: 0.48;
+}
+
+.ai-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.ai-slider-head span {
+  color: var(--cyan);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ai-range-input {
+  width: 100%;
+  accent-color: var(--cyan);
+  cursor: pointer;
 }

@@ -3,6 +3,7 @@
 (function () {
   var bridge = window.OwlBridge;
   var media = window.OwlMedia;
+  var enhancerLib = window.OwlEnhancer;
 
   var state = {
     screen: "home",
@@ -46,6 +47,12 @@
       pinRemoteSettings: false,
       pinnedRemotePin: "",
       pinnedRemoteEndpoint: "",
+      imageEnhancementEnabled: true,
+      imageEnhancementPreset: "balanced",
+      imageEnhancementSharpness: 60,
+      imageEnhancementDenoise: 40,
+      imageEnhancementLowLight: 35,
+      imageEnhancementAllQualities: true,
       tieneDiagaUnlocked: false
     },
     aboutTapCount: 0,
@@ -56,6 +63,12 @@
 
   var el = {};
   var halfDuplex = null;
+  var viewerEnhancer = null;
+  var AI_PRESETS = {
+    balanced: { sharpness: 60, denoise: 40, lowLight: 35 },
+    sharp: { sharpness: 88, denoise: 35, lowLight: 40 },
+    lowlight: { sharpness: 55, denoise: 65, lowLight: 75 }
+  };
 
   function bindElements() {
     el.appWindow = document.getElementById("appWindow");
@@ -164,6 +177,7 @@
     el.hudModeLabel = document.getElementById("hud-mode-label");
     el.hudFps = document.getElementById("hud-fps");
     el.hudRes = document.getElementById("hud-res");
+    el.hudAiBadge = document.getElementById("hud-ai-badge");
     el.hudBatteryVal = document.getElementById("hud-battery-val");
     el.hudChargingIcon = document.getElementById("hud-charging-icon");
     el.micBanner = document.getElementById("mic-banner");
@@ -173,6 +187,7 @@
     el.dockAudio = document.getElementById("dock-audio");
     el.dockMic = document.getElementById("dock-mic");
     el.dockFlash = document.getElementById("dock-flash");
+    el.dockAiEnhance = document.getElementById("dock-ai-enhance");
     el.dockBtQuality = document.getElementById("dock-bt-quality");
     el.dockBtQualityLabel = document.getElementById("dock-bt-quality-label");
     el.dockRotate = document.getElementById("dock-rotate");
@@ -187,6 +202,15 @@
     el.bgStatusText = document.getElementById("bg-status-text");
     el.btnPickBg = document.getElementById("btn-pick-bg");
     el.btnResetBg = document.getElementById("btn-reset-bg");
+    el.setAiEnhance = document.getElementById("set-ai-enhance");
+    el.aiPresetButtons = Array.prototype.slice.call(document.querySelectorAll(".seg-btn[data-ai-preset]"));
+    el.aiEnhanceControls = document.getElementById("ai-enhance-controls");
+    el.setAiSharpness = document.getElementById("set-ai-sharpness");
+    el.valAiSharpness = document.getElementById("val-ai-sharpness");
+    el.setAiDenoise = document.getElementById("set-ai-denoise");
+    el.valAiDenoise = document.getElementById("val-ai-denoise");
+    el.setAiLowLight = document.getElementById("set-ai-lowlight");
+    el.valAiLowLight = document.getElementById("val-ai-lowlight");
     el.setMicSelect = document.getElementById("set-mic-select");
     el.setSpeakerSelect = document.getElementById("set-speaker-select");
     el.setStartWindows = document.getElementById("set-start-windows");
@@ -265,6 +289,43 @@
       document.documentElement.style.setProperty("--custom-bg-image", "none");
       el.appWindow.classList.remove("has-custom-bg");
       el.bgStatusText.textContent = "Varsayılan koyu tema aktif.";
+    }
+  }
+
+  function getEnhancementConfig() {
+    return {
+      enabled: state.settings.imageEnhancementEnabled !== false,
+      sharpness: Number(state.settings.imageEnhancementSharpness ?? 60),
+      denoise: Number(state.settings.imageEnhancementDenoise ?? 40),
+      lowLight: Number(state.settings.imageEnhancementLowLight ?? 35)
+    };
+  }
+
+  function applyEnhancementUI() {
+    var cfg = getEnhancementConfig();
+    var preset = state.settings.imageEnhancementPreset || "balanced";
+
+    if (el.setAiEnhance) el.setAiEnhance.checked = cfg.enabled;
+    if (el.aiEnhanceControls) el.aiEnhanceControls.classList.toggle("is-disabled", !cfg.enabled);
+    if (el.setAiSharpness) el.setAiSharpness.value = String(cfg.sharpness);
+    if (el.valAiSharpness) el.valAiSharpness.textContent = cfg.sharpness + "%";
+    if (el.setAiDenoise) el.setAiDenoise.value = String(cfg.denoise);
+    if (el.valAiDenoise) el.valAiDenoise.textContent = cfg.denoise + "%";
+    if (el.setAiLowLight) el.setAiLowLight.value = String(cfg.lowLight);
+    if (el.valAiLowLight) el.valAiLowLight.textContent = cfg.lowLight + "%";
+
+    if (el.aiPresetButtons) {
+      el.aiPresetButtons.forEach(function (btn) {
+        var active = btn.getAttribute("data-ai-preset") === preset;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    if (el.hudAiBadge) el.hudAiBadge.hidden = !cfg.enabled;
+    if (el.dockAiEnhance) {
+      el.dockAiEnhance.classList.toggle("is-active", cfg.enabled);
+      el.dockAiEnhance.setAttribute("aria-pressed", cfg.enabled ? "true" : "false");
     }
   }
 
@@ -376,6 +437,7 @@
     el.setHwAccel.checked = state.settings.hardwareAcceleration !== false;
     applyDeviceRole(state.settings.deviceRole);
     applyCustomBackground(state.settings.customBackgroundDataUrl);
+    applyEnhancementUI();
     applyPinnedBroadcasterSettings();
     updateTieneDiagaVisibility();
   }
@@ -388,6 +450,7 @@
       showToast(err.message || "Ayarlar kaydedilemedi.");
     }
     applyDeviceRole(state.settings.deviceRole);
+    applyEnhancementUI();
     updateTieneDiagaVisibility();
   }
 
@@ -1085,25 +1148,17 @@
     return new Blob([bytes], { type: mime || "image/jpeg" });
   }
 
-  function drawViewerBitmap(bitmap) {
-    var ctx = el.viewerCanvas.getContext("2d");
-    if (!ctx) return;
-
-    var rotated = state.viewerRotation === 90 || state.viewerRotation === 270;
-    var targetW = rotated ? bitmap.height : bitmap.width;
-    var targetH = rotated ? bitmap.width : bitmap.height;
-
-    if (el.viewerCanvas.width !== targetW || el.viewerCanvas.height !== targetH) {
-      el.viewerCanvas.width = targetW;
-      el.viewerCanvas.height = targetH;
+  function ensureViewerEnhancer() {
+    if (!viewerEnhancer && enhancerLib && el.viewerCanvas) {
+      viewerEnhancer = enhancerLib.create(el.viewerCanvas);
     }
+    return viewerEnhancer;
+  }
 
-    ctx.save();
-    ctx.clearRect(0, 0, targetW, targetH);
-    ctx.translate(targetW / 2, targetH / 2);
-    ctx.rotate((state.viewerRotation * Math.PI) / 180);
-    ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
-    ctx.restore();
+  function drawViewerBitmap(bitmap) {
+    var enh = ensureViewerEnhancer();
+    if (!enh) return;
+    enh.draw(bitmap, state.viewerRotation, getEnhancementConfig());
   }
 
   function handleIncomingViewerFrame(frame) {
@@ -1467,6 +1522,12 @@
       showToast(state.viewerFlashOn ? "Flaş açıldı." : "Flaş kapatıldı.");
     });
 
+    el.dockAiEnhance.addEventListener("click", function () {
+      var next = !(state.settings.imageEnhancementEnabled !== false);
+      saveSettings({ imageEnhancementEnabled: next, imageEnhancementAllQualities: true });
+      showToast(next ? "Görüntü iyileştirme açıldı" : "Görüntü iyileştirme kapatıldı");
+    });
+
     el.dockBtQuality.addEventListener("click", function () {
       if (state.viewerMode !== "bluetooth") return;
       state.viewerBtQuality = state.viewerBtQuality === "SD" ? "HD" : "SD";
@@ -1580,6 +1641,49 @@
     el.setHwAccel.addEventListener("change", function () {
       saveSettings({ hardwareAcceleration: el.setHwAccel.checked });
     });
+
+    // AI / GPU Image Enhancement settings
+    el.setAiEnhance.addEventListener("change", function () {
+      saveSettings({
+        imageEnhancementEnabled: el.setAiEnhance.checked,
+        imageEnhancementAllQualities: true
+      });
+    });
+
+    el.aiPresetButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-ai-preset") || "balanced";
+        var p = AI_PRESETS[key] || AI_PRESETS.balanced;
+        saveSettings({
+          imageEnhancementEnabled: true,
+          imageEnhancementPreset: key,
+          imageEnhancementSharpness: p.sharpness,
+          imageEnhancementDenoise: p.denoise,
+          imageEnhancementLowLight: p.lowLight,
+          imageEnhancementAllQualities: true
+        });
+      });
+    });
+
+    function handleAiSliderChange() {
+      var sh = Number(el.setAiSharpness.value) || 0;
+      var dn = Number(el.setAiDenoise.value) || 0;
+      var ll = Number(el.setAiLowLight.value) || 0;
+      el.valAiSharpness.textContent = sh + "%";
+      el.valAiDenoise.textContent = dn + "%";
+      el.valAiLowLight.textContent = ll + "%";
+      saveSettings({
+        imageEnhancementPreset: "custom",
+        imageEnhancementSharpness: sh,
+        imageEnhancementDenoise: dn,
+        imageEnhancementLowLight: ll,
+        imageEnhancementAllQualities: true
+      });
+    }
+
+    el.setAiSharpness.addEventListener("input", handleAiSliderChange);
+    el.setAiDenoise.addEventListener("input", handleAiSliderChange);
+    el.setAiLowLight.addEventListener("input", handleAiSliderChange);
     el.setMicSelect.addEventListener("change", function () {
       saveSettings({ micDeviceId: el.setMicSelect.value });
     });
@@ -1617,7 +1721,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.6.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1685,6 +1789,7 @@
 
   document.addEventListener("DOMContentLoaded", async function () {
     bindElements();
+    ensureViewerEnhancer();
     bindEvents();
     await loadSettings();
     refreshMediaDevices();

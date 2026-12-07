@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Owlwatch — Windows Masaüstü v1.6.0</title>
+  <title>Owlwatch — Windows Masaüstü v1.7.0</title>
   <link rel="stylesheet" href="css/owlwatch.css">
   <script src="js/bridge.js" defer></script>
   <script src="js/media.js" defer></script>
+  <script src="js/enhancer.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
 <body>
@@ -118,7 +119,7 @@
         </div>
 
         <footer class="version-footer">
-          <span>Owlwatch.exe v1.6.0 (x64) • ProjectTieneDiaga</span>
+          <span>Owlwatch.exe v1.7.0 (x64) • ProjectTieneDiaga</span>
         </footer>
       </section>
 
@@ -447,6 +448,7 @@
               <span class="hud-pill hud-live"><span class="pulse-dot pulse-green"></span> <span id="hud-mode-label">Kapalı Devre</span></span>
               <span class="hud-pill mono" id="hud-fps">0.0 FPS</span>
               <span class="hud-pill mono" id="hud-res">--</span>
+              <span class="hud-pill hud-ai" id="hud-ai-badge" hidden>AI Aktif</span>
             </div>
             <div class="hud-right">
               <span class="hud-pill hud-battery" id="hud-battery">
@@ -498,6 +500,14 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
               </svg>
               <span>Flaş</span>
+            </button>
+
+            <button type="button" class="dock-btn is-active" id="dock-ai-enhance" aria-pressed="true" title="Görüntü İyileştirme (AI / GPU)">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                <path d="M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8L19 3z"/>
+              </svg>
+              <span>İyileştir</span>
             </button>
 
             <!-- Bluetooth-ONLY SD/HD Quality Toggle -->
@@ -567,6 +577,47 @@
             </div>
           </div>
 
+          <!-- Image Enhancement (AI / GPU) -->
+          <div class="settings-section">
+            <h3>Görüntü İyileştirme (AI / GPU)</h3>
+            <label class="toggle-row">
+              <span>Akıllı Görüntü İyileştirme (Tüm Yayınlarda Aktif)</span>
+              <input type="checkbox" class="toggle-input" id="set-ai-enhance" checked>
+              <span class="toggle-slider" aria-hidden="true"></span>
+            </label>
+            <p class="muted">
+              Kapalı Devre, Uzaktan ve Bluetooth dahil tüm SD / HD / FHD yayınlarda GPU ile gerçek zamanlı netleştirme, gürültü azaltma ve düşük ışık düzeltmesi uygular.
+            </p>
+            <div class="segmented-control" role="group" aria-label="Görüntü iyileştirme profili">
+              <button type="button" class="seg-btn is-active" data-ai-preset="balanced" aria-pressed="true">Dengeli</button>
+              <button type="button" class="seg-btn" data-ai-preset="sharp" aria-pressed="false">Keskin</button>
+              <button type="button" class="seg-btn" data-ai-preset="lowlight" aria-pressed="false">Gece / Düşük Işık</button>
+            </div>
+            <div class="ai-enhance-controls" id="ai-enhance-controls">
+              <div class="ai-slider-group">
+                <div class="ai-slider-head">
+                  <label for="set-ai-sharpness">Netleştirme (Detay Kurtarma)</label>
+                  <span class="mono" id="val-ai-sharpness">60%</span>
+                </div>
+                <input type="range" id="set-ai-sharpness" class="ai-range-input" min="0" max="100" value="60">
+              </div>
+              <div class="ai-slider-group">
+                <div class="ai-slider-head">
+                  <label for="set-ai-denoise">Gürültü Azaltma (Denoise)</label>
+                  <span class="mono" id="val-ai-denoise">40%</span>
+                </div>
+                <input type="range" id="set-ai-denoise" class="ai-range-input" min="0" max="100" value="40">
+              </div>
+              <div class="ai-slider-group">
+                <div class="ai-slider-head">
+                  <label for="set-ai-lowlight">Düşük Işık ve Kontrast</label>
+                  <span class="mono" id="val-ai-lowlight">35%</span>
+                </div>
+                <input type="range" id="set-ai-lowlight" class="ai-range-input" min="0" max="100" value="35">
+              </div>
+            </div>
+          </div>
+
           <div class="settings-section">
             <h3>Ses Aygıtları</h3>
             <div class="form-group">
@@ -607,10 +658,10 @@
             <div class="about-card" id="aboutVersionCard" role="button" tabindex="0" aria-label="Uygulama Bilgisi">
               <div class="about-card-head">
                 <h3>Uygulama Bilgisi</h3>
-                <span class="about-badge mono">v1.6.0</span>
+                <span class="about-badge mono">v1.7.0</span>
               </div>
               <div class="about-rows">
-                <p>Sürüm: <strong>v1.6.0 (Windows x64)</strong></p>
+                <p>Sürüm: <strong>v1.7.0 (Windows x64)</strong></p>
                 <p>Yayıncı: <strong>ProjectTieneDiaga</strong></p>
                 <p>Lisans: <strong>MIT (ProjectTieneDiaga)</strong></p>
               </div>
@@ -635,7 +686,7 @@
             </div>
           </div>
 
-          <div class="modal-footer-ver">Owlwatch.exe v1.6.0 (x64) • ProjectTieneDiaga</div>
+          <div class="modal-footer-ver">Owlwatch.exe v1.7.0 (x64) • ProjectTieneDiaga</div>
         </div>
       </div>
     </div>

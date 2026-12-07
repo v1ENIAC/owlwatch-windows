@@ -13,8 +13,8 @@ public sealed class SecurityAndProtocolTests
     [Theory]
     [InlineData("https://projecttienediagadv.net.tr/api/owlwatch/stream/frame")]
     [InlineData("https://api.github.com/repos/v1ENIAC/owlwatch-windows/releases/latest")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Setup-x64.exe")]
-    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Windows-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.7.0/Owlwatch-Setup-x64.exe")]
+    [InlineData("https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.7.0/Owlwatch-Windows-x64.exe")]
     [InlineData("https://objects.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://release-assets.githubusercontent.com/owlwatch/asset.exe")]
     [InlineData("https://github-releases.githubusercontent.com/owlwatch/asset.exe")]
@@ -62,6 +62,39 @@ public sealed class SecurityAndProtocolTests
         Assert.True(MasterPasswordValidator.VerifyAgainstHash("  OwlwatchTestPass!2026  ", knownHash));
         Assert.False(MasterPasswordValidator.VerifyAgainstHash("owlwatchtestpass!2026", knownHash));
         Assert.False(MasterPasswordValidator.VerifyAgainstHash("wrong", knownHash));
+    }
+
+    [Fact]
+    public void AppSettings_ImageEnhancement_Defaults_And_SanitizeClamping()
+    {
+        var defaults = new AppSettings();
+        Assert.True(defaults.ImageEnhancementEnabled);
+        Assert.True(defaults.ImageEnhancementAllQualities);
+        Assert.Equal("balanced", defaults.ImageEnhancementPreset);
+        Assert.Equal(60, defaults.ImageEnhancementSharpness);
+        Assert.Equal(40, defaults.ImageEnhancementDenoise);
+        Assert.Equal(35, defaults.ImageEnhancementLowLight);
+
+        var dirty = new AppSettings
+        {
+            ImageEnhancementEnabled = false,
+            ImageEnhancementAllQualities = false,
+            ImageEnhancementPreset = "turbo",
+            ImageEnhancementSharpness = -10,
+            ImageEnhancementDenoise = 250,
+            ImageEnhancementLowLight = 999
+        };
+
+        AppSettings clean = dirty.Sanitize();
+        Assert.False(clean.ImageEnhancementEnabled);
+        Assert.False(clean.ImageEnhancementAllQualities);
+        Assert.Equal("balanced", clean.ImageEnhancementPreset);
+        Assert.Equal(0, clean.ImageEnhancementSharpness);
+        Assert.Equal(100, clean.ImageEnhancementDenoise);
+        Assert.Equal(100, clean.ImageEnhancementLowLight);
+
+        var validCustom = new AppSettings { ImageEnhancementPreset = "  LOWLIGHT  " }.Sanitize();
+        Assert.Equal("lowlight", validCustom.ImageEnhancementPreset);
     }
 
     [Fact]
@@ -277,13 +310,13 @@ public sealed class SecurityAndProtocolTests
     [Fact]
     public async Task GitHubOtaVerification_ChecksSemVer_PrefersSetupInstaller_And_DeletesOnSha256Mismatch()
     {
-        Assert.True(GitHubOtaService.IsNewerVersion("1.5.0", "v1.6.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.6.0", "v1.6.0"));
-        Assert.False(GitHubOtaService.IsNewerVersion("1.6.0", "v1.5.9"));
+        Assert.True(GitHubOtaService.IsNewerVersion("1.6.0", "v1.7.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.7.0", "v1.7.0"));
+        Assert.False(GitHubOtaService.IsNewerVersion("1.7.0", "v1.6.9"));
 
         var preferred = GitHubOtaService.SelectPreferredExeAsset([
-            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Windows-x64.exe", 55_000_000),
-            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.6.0/Owlwatch-Setup-x64.exe", 52_000_000)
+            new ReleaseAssetCandidate("Owlwatch-Windows-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.7.0/Owlwatch-Windows-x64.exe", 55_000_000),
+            new ReleaseAssetCandidate("Owlwatch-Setup-x64.exe", "https://github.com/v1ENIAC/owlwatch-windows/releases/download/v1.7.0/Owlwatch-Setup-x64.exe", 52_000_000)
         ]);
         Assert.NotNull(preferred);
         Assert.Equal("Owlwatch-Setup-x64.exe", preferred!.Name);

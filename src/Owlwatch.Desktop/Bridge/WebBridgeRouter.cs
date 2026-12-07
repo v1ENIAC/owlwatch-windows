@@ -20,7 +20,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.6.0";
+    public const string AppVersion = "1.7.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -203,6 +203,31 @@ public sealed class WebBridgeRouter : IDisposable
                 if (!HasProperty(payload, "pinnedRemoteEndpoint"))
                 {
                     incoming.PinnedRemoteEndpoint = existing.PinnedRemoteEndpoint;
+                }
+
+                if (!HasProperty(payload, "imageEnhancementEnabled"))
+                {
+                    incoming.ImageEnhancementEnabled = existing.ImageEnhancementEnabled;
+                }
+                if (!HasProperty(payload, "imageEnhancementPreset"))
+                {
+                    incoming.ImageEnhancementPreset = existing.ImageEnhancementPreset;
+                }
+                if (!HasProperty(payload, "imageEnhancementSharpness"))
+                {
+                    incoming.ImageEnhancementSharpness = existing.ImageEnhancementSharpness;
+                }
+                if (!HasProperty(payload, "imageEnhancementDenoise"))
+                {
+                    incoming.ImageEnhancementDenoise = existing.ImageEnhancementDenoise;
+                }
+                if (!HasProperty(payload, "imageEnhancementLowLight"))
+                {
+                    incoming.ImageEnhancementLowLight = existing.ImageEnhancementLowLight;
+                }
+                if (!HasProperty(payload, "imageEnhancementAllQualities"))
+                {
+                    incoming.ImageEnhancementAllQualities = existing.ImageEnhancementAllQualities;
                 }
 
                 if (!HasProperty(payload, "deviceRole") && HasProperty(payload, "defaultRole"))
@@ -434,6 +459,12 @@ public sealed class WebBridgeRouter : IDisposable
             pinRemoteSettings = s.PinRemoteSettings,
             pinnedRemotePin = s.PinnedRemotePin,
             pinnedRemoteEndpoint = s.PinnedRemoteEndpoint,
+            imageEnhancementEnabled = s.ImageEnhancementEnabled,
+            imageEnhancementPreset = s.ImageEnhancementPreset,
+            imageEnhancementSharpness = s.ImageEnhancementSharpness,
+            imageEnhancementDenoise = s.ImageEnhancementDenoise,
+            imageEnhancementLowLight = s.ImageEnhancementLowLight,
+            imageEnhancementAllQualities = s.ImageEnhancementAllQualities,
             connectionHistory = s.ConnectionHistory,
             appVersion = AppVersion,
             publisher = AppPublisher,

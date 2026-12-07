@@ -111,6 +111,24 @@ public sealed class AppSettings
     [JsonPropertyName("pinnedRemoteEndpoint")]
     public string PinnedRemoteEndpoint { get; set; } = "";
 
+    [JsonPropertyName("imageEnhancementEnabled")]
+    public bool ImageEnhancementEnabled { get; set; } = true;
+
+    [JsonPropertyName("imageEnhancementPreset")]
+    public string ImageEnhancementPreset { get; set; } = "balanced";
+
+    [JsonPropertyName("imageEnhancementSharpness")]
+    public int ImageEnhancementSharpness { get; set; } = 60;
+
+    [JsonPropertyName("imageEnhancementDenoise")]
+    public int ImageEnhancementDenoise { get; set; } = 40;
+
+    [JsonPropertyName("imageEnhancementLowLight")]
+    public int ImageEnhancementLowLight { get; set; } = 35;
+
+    [JsonPropertyName("imageEnhancementAllQualities")]
+    public bool ImageEnhancementAllQualities { get; set; } = true;
+
     [JsonPropertyName("connectionHistory")]
     public List<ConnectionHistoryEntry> ConnectionHistory { get; set; } = [];
 
@@ -136,6 +154,12 @@ public sealed class AppSettings
         string origin = string.IsNullOrWhiteSpace(TieneDiagaOrigin)
             ? "https://projecttienediagadv.net.tr"
             : TieneDiagaOrigin.Trim().TrimEnd('/');
+
+        string preset = ImageEnhancementPreset?.Trim().ToLowerInvariant() ?? "balanced";
+        if (preset is not ("balanced" or "sharp" or "lowlight" or "custom"))
+        {
+            preset = "balanced";
+        }
 
         var cleanHistory = (ConnectionHistory ?? [])
             .Where(e => e is not null)
@@ -163,6 +187,12 @@ public sealed class AppSettings
             PinRemoteSettings = PinRemoteSettings,
             PinnedRemotePin = (PinnedRemotePin ?? "").Trim(),
             PinnedRemoteEndpoint = (PinnedRemoteEndpoint ?? "").Trim(),
+            ImageEnhancementEnabled = ImageEnhancementEnabled,
+            ImageEnhancementPreset = preset,
+            ImageEnhancementSharpness = Math.Clamp(ImageEnhancementSharpness, 0, 100),
+            ImageEnhancementDenoise = Math.Clamp(ImageEnhancementDenoise, 0, 100),
+            ImageEnhancementLowLight = Math.Clamp(ImageEnhancementLowLight, 0, 100),
+            ImageEnhancementAllQualities = ImageEnhancementAllQualities,
             ConnectionHistory = cleanHistory
         };
     }
