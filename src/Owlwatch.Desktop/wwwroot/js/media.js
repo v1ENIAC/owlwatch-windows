@@ -122,7 +122,8 @@
       }
 
       if (capturing) {
-        captureTimer = setTimeout(tickCapture, intervalMs);
+        var idle = typeof opts.hasActiveConsumers === "function" && !opts.hasActiveConsumers();
+        captureTimer = setTimeout(tickCapture, idle ? 1000 : intervalMs);
       }
     }
 

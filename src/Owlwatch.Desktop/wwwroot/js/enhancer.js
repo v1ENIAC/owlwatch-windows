@@ -191,6 +191,8 @@
     var program = null;
     var vbo = null;
     var texture = null;
+    var texW = 0;
+    var texH = 0;
     var loc = null;
     var contextLost = false;
     var disposed = false;
@@ -212,6 +214,8 @@
       gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
 
       texture = gl.createTexture();
+      texW = 0;
+      texH = 0;
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -266,10 +270,14 @@
     function onContextLost(event) {
       event.preventDefault();
       contextLost = true;
+      texW = 0;
+      texH = 0;
     }
 
     function onContextRestored() {
       contextLost = false;
+      texW = 0;
+      texH = 0;
       if (gl && !disposed) {
         initWebGLResources();
       }
@@ -302,7 +310,13 @@
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      if (bitmap.width === texW && bitmap.height === texH) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+        texW = bitmap.width;
+        texH = bitmap.height;
+      }
 
       gl.uniform1i(loc.uTex, 0);
       gl.uniform2f(loc.uTexelSize, 1.0 / Math.max(1, bitmap.width), 1.0 / Math.max(1, bitmap.height));

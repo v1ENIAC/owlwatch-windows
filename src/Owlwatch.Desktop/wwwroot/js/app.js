@@ -22,6 +22,7 @@
       bluetooth: []
     },
     broadcasting: false,
+    broadcastViewerCount: 0,
     broadcastFrameTimes: [],
     viewerConnected: false,
     viewerRotation: 0,
@@ -975,11 +976,17 @@
         bluetoothDevice: state.selectedBtBroadcast
       });
 
+      state.broadcastViewerCount = 0;
       state.broadcastFrameTimes = [];
       await media.startOffscreenCapture({
         deviceId: cameraId,
         fps: state.broadcastMode === "bluetooth" ? 5 : 18,
         quality: state.broadcastMode === "bluetooth" ? 0.52 : 0.68,
+        hasActiveConsumers: function () {
+          return state.broadcastMode === "bluetooth" ||
+            state.tieneDiaga.paired === true ||
+            state.broadcastViewerCount > 0;
+        },
         onFrame: function () {
           var now = performance.now();
           state.broadcastFrameTimes.push(now);
@@ -1013,6 +1020,7 @@
   async function stopBroadcast() {
     media.stopOffscreenCapture();
     state.broadcasting = false;
+    state.broadcastViewerCount = 0;
     try {
       await bridge.request("broadcast.stop", {});
     } catch (_) {}
@@ -1162,6 +1170,7 @@
   }
 
   function handleIncomingViewerFrame(frame) {
+    if (document.hidden === true) return;
     var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
     if (!state.viewerConnected || !rawFrame) return;
     if (typeof createImageBitmap !== "function") return;
@@ -1721,7 +1730,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.1") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.3") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1765,6 +1774,7 @@
 
     bridge.on("broadcast.viewersChanged", function (info) {
       var count = typeof info === "number" ? info : (info && typeof info.count === "number" ? info.count : 0);
+      state.broadcastViewerCount = count;
       el.bcActiveViewers.textContent = String(count);
     });
 

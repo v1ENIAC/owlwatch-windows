@@ -15,6 +15,7 @@ public sealed class LanStreamServer : IDisposable
 {
     public const int MaxConcurrentViewers = 5;
     private const long ViewerStaleMs = 15_000;
+    private static readonly byte[] CrlfBytes = "\r\n"u8.ToArray();
 
     private readonly object _frameLock = new();
     private readonly object _viewerLock = new();
@@ -270,7 +271,7 @@ public sealed class LanStreamServer : IDisposable
                     $"--{boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: {frame.Length}\r\n\r\n");
                 await ctx.Response.OutputStream.WriteAsync(header, ct).ConfigureAwait(false);
                 await ctx.Response.OutputStream.WriteAsync(frame, ct).ConfigureAwait(false);
-                await ctx.Response.OutputStream.WriteAsync("\r\n"u8.ToArray(), ct).ConfigureAwait(false);
+                await ctx.Response.OutputStream.WriteAsync(CrlfBytes, ct).ConfigureAwait(false);
                 await ctx.Response.OutputStream.FlushAsync(ct).ConfigureAwait(false);
             }
         }
