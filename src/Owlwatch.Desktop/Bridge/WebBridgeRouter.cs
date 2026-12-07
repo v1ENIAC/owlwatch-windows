@@ -18,7 +18,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.1.0";
+    public const string AppVersion = "1.2.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -68,6 +68,7 @@ public sealed class WebBridgeRouter : IDisposable
             PushEvent("viewer.frame", new
             {
                 dataUrl = frame.DataUrl,
+                jpegBase64 = frame.DataUrl,
                 seq = frame.Seq,
                 battery = frame.Battery,
                 charging = frame.Charging,
@@ -404,8 +405,24 @@ public sealed class WebBridgeRouter : IDisposable
         string mode = ReadString(payload, "mode", "local").ToLowerInvariant();
         if (mode == "bluetooth")
         {
-            string btAddress = ReadFirstString(payload, ["btAddress", "address"]).Trim();
-            string btName = ReadFirstString(payload, ["btName", "name"]).Trim();
+            string btAddress = ReadFirstString(payload, ["btAddress", "bluetoothAddress", "address"]).Trim();
+            string btName = ReadFirstString(payload, ["btName", "bluetoothName", "name"]).Trim();
+
+            if (payload.HasValue &&
+                payload.Value.ValueKind == JsonValueKind.Object &&
+                payload.Value.TryGetProperty("bluetoothDevice", out JsonElement btDev) &&
+                btDev.ValueKind == JsonValueKind.Object)
+            {
+                if (string.IsNullOrWhiteSpace(btAddress))
+                {
+                    btAddress = ReadFirstString(btDev, ["address", "btAddress", "id"]).Trim();
+                }
+                if (string.IsNullOrWhiteSpace(btName))
+                {
+                    btName = ReadFirstString(btDev, ["name", "btName"]).Trim();
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(btAddress) && string.IsNullOrWhiteSpace(btName))
             {
                 throw new ArgumentException("Bluetooth bağlantısı için bir cihaz seçmelisiniz.");
@@ -420,7 +437,7 @@ public sealed class WebBridgeRouter : IDisposable
             };
         }
 
-        string endpoint = ReadFirstString(payload, ["endpoint", "ipPort"]);
+        string endpoint = ReadFirstString(payload, ["endpoint", "ipPort", "host"]);
         string pin = ReadString(payload, "pin");
         int defaultPort = _settingsService.Get().LanPort;
 

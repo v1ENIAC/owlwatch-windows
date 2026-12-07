@@ -588,6 +588,8 @@
         showToast("Lütfen eşleştirilmiş bir Bluetooth cihazı seçin.");
         return;
       }
+      payload.btAddress = state.vSelectedBtAddress;
+      payload.btName = state.vSelectedBtName;
       payload.bluetoothAddress = state.vSelectedBtAddress;
       payload.bluetoothName = state.vSelectedBtName;
       payload.bluetoothDevice = state.vSelectedBtDevice || {
@@ -701,12 +703,13 @@
   }
 
   function handleIncomingViewerFrame(frame) {
-    if (!state.viewerConnected || !frame || !frame.jpegBase64) return;
+    var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
+    if (!state.viewerConnected || !rawFrame) return;
     if (typeof createImageBitmap !== "function") return;
 
     state.renderGen += 1;
     var myGen = state.renderGen;
-    var blob = base64ToBlob(frame.jpegBase64, "image/jpeg");
+    var blob = base64ToBlob(rawFrame, "image/jpeg");
 
     createImageBitmap(blob).then(function (bitmap) {
       try {
@@ -730,7 +733,7 @@
         }
 
         el.hudRes.textContent = (frame.width || bitmap.width) + "×" + (frame.height || bitmap.height);
-        if (typeof frame.battery === "number") {
+        if (typeof frame.battery === "number" && frame.battery >= 0) {
           el.hudBatteryVal.textContent = Math.round(frame.battery) + "%";
         }
         if (typeof frame.charging === "boolean") {
@@ -1047,10 +1050,10 @@
         var res = await bridge.request("ota.check", {});
         if (res && res.updateAvailable) {
           el.otaStatusText.textContent = "Yeni sürüm bulundu.";
-          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.1.1");
+          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.2.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.1.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.2.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -136,14 +137,19 @@ public sealed class LanStreamClient : IDisposable
                     ? Math.Round((frameTimes.Count - 1) / Math.Max(0.25, (nowMs - frameTimes.Peek()) / 1000.0), 1)
                     : 1.0;
 
-                bool flashOn = resp.Headers.TryGetValues("X-Owl-Flash", out var flVals) &&
-                               string.Equals(flVals.FirstOrDefault(), "1", StringComparison.Ordinal);
-                string mode = resp.Headers.TryGetValues("X-Owl-Mode", out var modeVals)
-                    ? modeVals.FirstOrDefault() ?? "hd"
-                    : "hd";
+                int battery = TryGetHeaderInt(resp, "X-Owl-Battery", out int parsedBat) && parsedBat is >= 0 and <= 100
+                    ? parsedBat
+                    : -1;
+                bool charging = TryGetHeaderBool(resp, "X-Owl-Charging");
+                double? tempC = TryGetHeaderDouble(resp, "X-Owl-Temp", out double parsedTemp)
+                    ? parsedTemp
+                    : null;
+
+                bool flashOn = TryGetHeaderBool(resp, "X-Owl-Flash");
+                string mode = TryGetHeaderString(resp, "X-Owl-Mode") ?? "hd";
 
                 string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
-                FrameReceived?.Invoke(new ViewerFrameEvent(dataUrl, afterSeq, -1, false, null, flashOn, mode, fps));
+                FrameReceived?.Invoke(new ViewerFrameEvent(dataUrl, afterSeq, battery, charging, tempC, flashOn, mode, fps));
             }
             catch (OperationCanceledException)
             {
@@ -173,10 +179,45 @@ public sealed class LanStreamClient : IDisposable
         return $"{trimmed}:{defaultPort}";
     }
 
+    private static string? TryGetHeaderString(HttpResponseMessage resp, string name)
+    {
+        if (resp.Headers.TryGetValues(name, out var vals))
+        {
+            return vals.FirstOrDefault()?.Trim();
+        }
+        if (resp.Content.Headers.TryGetValues(name, out var contentVals))
+        {
+            return contentVals.FirstOrDefault()?.Trim();
+        }
+        return null;
+    }
+
     private static bool TryGetHeaderLong(HttpResponseMessage resp, string name, out long value)
     {
         value = 0;
-        return resp.Headers.TryGetValues(name, out var vals) && long.TryParse(vals.FirstOrDefault(), out value);
+        string? raw = TryGetHeaderString(resp, name);
+        return !string.IsNullOrEmpty(raw) && long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryGetHeaderInt(HttpResponseMessage resp, string name, out int value)
+    {
+        value = -1;
+        string? raw = TryGetHeaderString(resp, name);
+        return !string.IsNullOrEmpty(raw) && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryGetHeaderDouble(HttpResponseMessage resp, string name, out double value)
+    {
+        value = 0;
+        string? raw = TryGetHeaderString(resp, name);
+        return !string.IsNullOrEmpty(raw) && double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryGetHeaderBool(HttpResponseMessage resp, string name)
+    {
+        string? raw = TryGetHeaderString(resp, name);
+        return string.Equals(raw, "1", StringComparison.Ordinal) ||
+               string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()
