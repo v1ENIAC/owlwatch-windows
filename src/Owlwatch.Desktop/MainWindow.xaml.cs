@@ -183,6 +183,17 @@ public partial class MainWindow : System.Windows.Window, IWindowBridgeHost
         Close();
     }
 
+    public void ShutdownForUpdate()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _forceExit = true;
+            try { _bridgeRouter.Dispose(); } catch { }
+            try { _trayService.Dispose(); } catch { }
+            System.Windows.Application.Current.Shutdown();
+        });
+    }
+
     public void DragMoveWindow()
     {
         Dispatcher.Invoke(() =>

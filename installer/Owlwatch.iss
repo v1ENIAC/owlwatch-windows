@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.0"
+  #define MyAppVersion "1.5.0"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\publish"
@@ -15,6 +15,7 @@
 
 [Setup]
 AppId={{7B6F9F2C-5E4A-4C91-9A63-9C84E1D0E418}
+AppMutex=Global\OwlwatchDesktopSingleInstanceMutex
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -38,7 +39,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 
 [Languages]

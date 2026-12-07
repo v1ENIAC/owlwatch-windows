@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Owlwatch.Desktop.Models;
 using Owlwatch.Desktop.Security;
@@ -12,13 +13,14 @@ public interface IWindowBridgeHost
     void MinimizeWindow();
     void ToggleMaximizeWindow();
     void CloseOrHideWindow();
+    void ShutdownForUpdate();
     string? PickBackgroundImageFile();
     void PostJsonToWeb(string json);
 }
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.4.0";
+    public const string AppVersion = "1.5.0";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -230,10 +232,10 @@ public sealed class WebBridgeRouter : IDisposable
                 if (MasterPasswordValidator.Verify(password))
                 {
                     _settingsService.SetTieneDiagaUnlocked(true);
-                    return new { unlocked = true };
+                    return new { unlocked = true, valid = true, matched = true, ok = true };
                 }
 
-                return new { unlocked = false, error = "Hatalı master şifre." };
+                return new { unlocked = false, valid = false, matched = false, ok = false, error = "Hatalı master şifre." };
             }
 
             case "history.list":
@@ -301,6 +303,19 @@ public sealed class WebBridgeRouter : IDisposable
                 return new { ip, port = s.LanPort, endpoint = $"{ip}:{s.LanPort}" };
             }
 
+            case "lan.refreshRemoteEndpoint":
+            {
+                string ip = LanDiscoveryService.GetPrimaryLocalIpv4();
+                int currentPort = ReadInt(payload, "currentPort", 0);
+                int port = RandomNumberGenerator.GetInt32(41900, 59900);
+                for (int attempt = 0; attempt < 8 && port == currentPort; attempt++)
+                {
+                    port = RandomNumberGenerator.GetInt32(41900, 59900);
+                }
+
+                return new { ip, port, endpoint = $"{ip}:{port}" };
+            }
+
             case "broadcast.start":
                 return HandleBroadcastStart(payload);
 
@@ -353,6 +368,7 @@ public sealed class WebBridgeRouter : IDisposable
                         FileName = savedPath,
                         UseShellExecute = true
                     });
+                    _ = Task.Delay(400).ContinueWith(_ => _host.ShutdownForUpdate());
                 }
                 return new
                 {
@@ -360,7 +376,7 @@ public sealed class WebBridgeRouter : IDisposable
                     launched = launch,
                     path = savedPath,
                     message = launch
-                        ? "Güncelleme doğrulandı ve kurulum sihirbazı başlatıldı."
+                        ? "Güncelleme doğrulandı, kurulum başlatılıyor ve uygulama kapatılıyor."
                         : "Güncelleme indirildi ve SHA-256 doğrulamasından geçti."
                 };
             }
@@ -404,6 +420,7 @@ public sealed class WebBridgeRouter : IDisposable
         string mode = ReadString(payload, "mode", "local").ToLowerInvariant();
         string pin = ReadString(payload, "pin");
         AppSettings settings = _settingsService.Get();
+        int requestedPort = ResolveRequestedPort(payload, settings.LanPort);
 
         StopBroadcastInternal();
         _activeBroadcastMode = mode;
@@ -411,19 +428,18 @@ public sealed class WebBridgeRouter : IDisposable
         if (mode is "local" or "lan")
         {
             string validPin = PinValidator.RequireValidPin(pin);
-            _lanStreamServer.Start(settings.LanPort, validPin);
+            _lanStreamServer.Start(requestedPort, validPin);
             _lanDiscoveryService.StartAdvertising(
                 Environment.MachineName,
                 $"Owlwatch Desktop ({Environment.MachineName})",
-                settings.LanPort,
+                requestedPort,
                 settings.LanPort);
         }
         else if (mode == "remote")
         {
-            // Verify device is paired for TieneDiaga cloud relay (or allow LAN fallback if PIN provided).
             if (PinValidator.IsValidFormat(pin))
             {
-                _lanStreamServer.Start(settings.LanPort, pin);
+                _lanStreamServer.Start(requestedPort, pin);
             }
         }
 
@@ -433,8 +449,32 @@ public sealed class WebBridgeRouter : IDisposable
         {
             broadcasting = true,
             mode,
-            endpoint = $"{localIp}:{settings.LanPort}"
+            port = requestedPort,
+            endpoint = $"{localIp}:{requestedPort}"
         };
+    }
+
+    private static int ResolveRequestedPort(JsonElement? payload, int fallbackPort)
+    {
+        int explicitPort = ReadInt(payload, "port", 0);
+        if (explicitPort is >= 1024 and <= 65535)
+        {
+            return explicitPort;
+        }
+
+        string endpoint = ReadFirstString(payload, ["endpoint", "ipPort"]);
+        if (!string.IsNullOrWhiteSpace(endpoint))
+        {
+            int colon = endpoint.LastIndexOf(':');
+            if (colon >= 0 && colon + 1 < endpoint.Length &&
+                int.TryParse(endpoint[(colon + 1)..].Trim(), out int parsedPort) &&
+                parsedPort is >= 1024 and <= 65535)
+            {
+                return parsedPort;
+            }
+        }
+
+        return fallbackPort is >= 1024 and <= 65535 ? fallbackPort : LanDiscoveryService.DefaultStreamPort;
     }
 
     private async Task<object> HandleBroadcastFrameAsync(JsonElement? payload)
@@ -623,6 +663,24 @@ public sealed class WebBridgeRouter : IDisposable
             el.ValueKind == JsonValueKind.String)
         {
             return el.GetString() ?? fallback;
+        }
+        return fallback;
+    }
+
+    private static int ReadInt(JsonElement? payload, string key, int fallback = 0)
+    {
+        if (payload.HasValue &&
+            payload.Value.ValueKind == JsonValueKind.Object &&
+            payload.Value.TryGetProperty(key, out JsonElement el))
+        {
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int num))
+            {
+                return num;
+            }
+            if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), out int parsed))
+            {
+                return parsed;
+            }
         }
         return fallback;
     }

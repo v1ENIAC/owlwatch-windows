@@ -8,7 +8,7 @@ namespace Owlwatch.Desktop;
 
 public partial class App : System.Windows.Application
 {
-    private const string SingleInstanceMutexName = @"Local\OwlwatchDesktop_SingleInstance_v1";
+    private const string SingleInstanceMutexName = @"Global\OwlwatchDesktopSingleInstanceMutex";
     private Mutex? _singleInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)

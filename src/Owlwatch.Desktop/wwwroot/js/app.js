@@ -49,7 +49,8 @@
     },
     aboutTapCount: 0,
     aboutTapTimer: null,
-    toastTimer: null
+    toastTimer: null,
+    pendingOtaRelease: null
   };
 
   var el = {};
@@ -92,6 +93,7 @@
     el.btnGenRemotePin = document.getElementById("btn-gen-remote-pin");
     el.bPinRemoteLock = document.getElementById("b-pin-remote-lock");
     el.bRemoteIp = document.getElementById("broadcast-remote-ip");
+    el.btnRefreshRemoteIp = document.getElementById("btn-refresh-remote-ip");
     el.btnShareRemoteIp = document.getElementById("btn-share-remote-ip");
     el.bBtList = document.getElementById("broadcast-bt-list");
     el.btnBtPairB = document.getElementById("btn-bt-pair-b");
@@ -766,10 +768,12 @@
 
     el.btnStartBroadcast.disabled = true;
     try {
+      var remoteEp = state.broadcastMode === "remote" ? (el.bRemoteIp.textContent || "").trim() : "";
       await bridge.request("broadcast.start", {
         mode: state.broadcastMode,
         pin: pin,
         port: port,
+        endpoint: remoteEp,
         bluetoothDevice: state.selectedBtBroadcast
       });
 
@@ -968,12 +972,13 @@
   }
 
   function handleIncomingViewerFrame(frame) {
-    if (!state.viewerConnected || !frame || !frame.jpegBase64) return;
+    var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
+    if (!state.viewerConnected || !rawFrame) return;
     if (typeof createImageBitmap !== "function") return;
 
     state.renderGen += 1;
     var myGen = state.renderGen;
-    var blob = base64ToBlob(frame.jpegBase64, "image/jpeg");
+    var blob = base64ToBlob(rawFrame, "image/jpeg");
 
     createImageBitmap(blob).then(function (bitmap) {
       try {
@@ -997,7 +1002,7 @@
         }
 
         el.hudRes.textContent = (frame.width || bitmap.width) + "×" + (frame.height || bitmap.height);
-        if (typeof frame.battery === "number") {
+        if (typeof frame.battery === "number" && frame.battery >= 0) {
           el.hudBatteryVal.textContent = Math.round(frame.battery) + "%";
         }
         if (typeof frame.charging === "boolean") {
@@ -1054,7 +1059,7 @@
     el.btnMasterPwSubmit.disabled = true;
     try {
       var res = await bridge.request("settings.verifyMasterPassword", { password: password });
-      var matched = Boolean(res && (res.valid === true || res.matched === true || res.ok === true));
+      var matched = Boolean(res && (res.unlocked === true || res.valid === true || res.matched === true || res.ok === true));
       if (matched) {
         closeMasterPasswordModal();
         await saveSettings({ tieneDiagaUnlocked: true });
@@ -1153,6 +1158,33 @@
         });
       }
     });
+
+    if (el.btnRefreshRemoteIp) {
+      el.btnRefreshRemoteIp.addEventListener("click", async function () {
+        el.btnRefreshRemoteIp.disabled = true;
+        try {
+          var currentPort = Number(el.bRemotePort.value) || 0;
+          var res = await bridge.request("lan.refreshRemoteEndpoint", { currentPort: currentPort });
+          if (res && res.endpoint) {
+            state.localIp = res.ip || state.localIp;
+            el.bRemotePort.value = String(res.port);
+            el.bRemoteIp.textContent = res.endpoint;
+            if (el.bPinRemoteLock && el.bPinRemoteLock.checked) {
+              await saveSettings({
+                pinRemoteSettings: true,
+                pinnedRemotePin: (el.bRemotePin.value || "").trim(),
+                pinnedRemoteEndpoint: res.endpoint
+              });
+            }
+            showToast("Yeni uzak adres oluşturuldu: " + res.endpoint);
+          }
+        } catch (err) {
+          showToast(err.message || "Uzak adres yenilenemedi.");
+        } finally {
+          el.btnRefreshRemoteIp.disabled = false;
+        }
+      });
+    }
 
     el.btnShareRemoteIp.addEventListener("click", function () {
       var text = el.bRemoteIp.textContent + (el.bRemotePin.value ? (" (PIN: " + el.bRemotePin.value + ")") : "");
@@ -1412,14 +1444,16 @@
       el.btnOtaCheck.disabled = true;
       el.otaStatusText.textContent = "GitHub Releases kontrol ediliyor…";
       el.otaDownloadRow.hidden = true;
+      state.pendingOtaRelease = null;
       try {
         var res = await bridge.request("ota.check", {});
-        if (res && res.updateAvailable) {
-          el.otaStatusText.textContent = "Yeni sürüm bulundu.";
-          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.4.1");
+        if (res && res.updateAvailable && res.downloadUrl) {
+          state.pendingOtaRelease = res;
+          el.otaStatusText.textContent = "Yeni sürüm bulundu (" + (res.assetName || "Owlwatch-Setup-x64.exe") + ").";
+          el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.4.0") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.5.0") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1429,12 +1463,22 @@
     });
 
     el.btnOtaDownload.addEventListener("click", async function () {
+      if (!state.pendingOtaRelease || !state.pendingOtaRelease.downloadUrl) {
+        showToast("Önce güncellemeleri denetleyin.");
+        return;
+      }
       el.btnOtaDownload.disabled = true;
-      el.otaStatusText.textContent = "Paket indiriliyor ve SHA-256 doğrulaması yapılıyor…";
+      el.otaStatusText.textContent = "Kurulum paketi indiriliyor ve SHA-256 doğrulaması yapılıyor…";
       try {
-        var res = await bridge.request("ota.downloadAndVerify", {});
-        el.otaStatusText.textContent = (res && res.message) || "Güncelleme indirildi ve doğrulandı.";
-        showToast("Güncelleme doğrulandı.");
+        var rel = state.pendingOtaRelease;
+        var res = await bridge.request("ota.downloadAndVerify", {
+          downloadUrl: rel.downloadUrl,
+          sha256: rel.sha256 || "",
+          assetName: rel.assetName || "Owlwatch-Setup-x64.exe",
+          launch: true
+        });
+        el.otaStatusText.textContent = (res && res.message) || "Güncelleme doğrulandı, kurulum başlatılıyor.";
+        showToast("Güncelleme doğrulandı, kurulum başlatılıyor.");
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme doğrulanamadı.";
       } finally {
