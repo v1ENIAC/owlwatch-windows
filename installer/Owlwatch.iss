@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.3"
+  #define MyAppVersion "1.7.4"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\publish"
@@ -50,6 +50,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Masaüstü kısayolu oluştur"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "autostart"; Description: "Windows başlangıcında otomatik çalıştır"; GroupDescription: "Başlangıç Seçenekleri:"; Flags: unchecked
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\wwwroot"
+Type: filesandordirs; Name: "{localappdata}\Owlwatch\ui"
+
 [Files]
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; DestName: "Owlwatch.exe"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
@@ -64,3 +68,14 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Owlwatch'ı şimdi başlat"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Owlwatch.Desktop.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Owlwatch.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
+end;

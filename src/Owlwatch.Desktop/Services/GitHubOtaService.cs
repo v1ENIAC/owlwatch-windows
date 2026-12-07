@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Owlwatch.Desktop.Models;
 using Owlwatch.Desktop.Security;
 
@@ -23,6 +24,7 @@ public sealed class GitHubOtaService : IDisposable
     public const string PortableAssetName = "Owlwatch-Windows-x64.exe";
     public const long MaxExeBytes = 250L * 1024L * 1024L;
     private static readonly TimeSpan MetadataRequestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly Regex VersionTokenRegex = new(@"v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly HttpClient _http;
     private readonly string _releasesUrl;
@@ -43,13 +45,13 @@ public sealed class GitHubOtaService : IDisposable
         {
             Timeout = TimeSpan.FromMinutes(10)
         };
-        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Owlwatch-Windows-Desktop/1.3");
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Owlwatch-Windows-Desktop/1.7");
     }
 
     public static string GetCurrentVersionString()
     {
         Version? v = Assembly.GetExecutingAssembly().GetName().Version;
-        return v is null ? "1.3.0" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+        return v is null ? "1.7.4" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
     public static bool IsNewerVersion(string currentVersion, string candidateVersion)
@@ -137,7 +139,6 @@ public sealed class GitHubOtaService : IDisposable
             using JsonDocument mDoc = JsonDocument.Parse(manifestJson);
             JsonElement root = mDoc.RootElement;
 
-            // 1. Check structured assets.<key> entries (installer / portable) by exact fileName match.
             if (root.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Object)
             {
                 foreach (JsonProperty prop in assetsEl.EnumerateObject())
@@ -156,7 +157,6 @@ public sealed class GitHubOtaService : IDisposable
                 }
             }
 
-            // 2. Check explicit top-level installerSha256 when targeting Owlwatch-Setup-x64.exe.
             if (assetName.Equals(PreferredInstallerAssetName, StringComparison.OrdinalIgnoreCase) &&
                 root.TryGetProperty("installerSha256", out JsonElement instHashEl))
             {
@@ -167,7 +167,6 @@ public sealed class GitHubOtaService : IDisposable
                 }
             }
 
-            // 3. Check top-level fileName + sha256 ONLY if fileName strictly matches assetName.
             string manifestFile = root.TryGetProperty("fileName", out JsonElement fEl)
                 ? (fEl.GetString() ?? "").Trim()
                 : "";
@@ -339,20 +338,88 @@ public sealed class GitHubOtaService : IDisposable
             "updates");
         Directory.CreateDirectory(updateDir);
 
-        string safeFileName = ResolveSafeUpdateFileName(assetName, downloadUrl);
-        string targetPath = Path.Combine(updateDir, safeFileName);
+        CleanupOldUpdateFiles(updateDir);
+
+        string safeBaseName = Path.GetFileNameWithoutExtension(ResolveSafeUpdateFileName(assetName, downloadUrl));
+        string safeVersion = ResolveSafeVersionToken(_lastReleaseInfo?.LatestVersion, downloadUrl);
+        long unixTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        string finalFileName = $"{safeBaseName}-v{safeVersion}-{unixTs}.exe";
+        string partPath = Path.Combine(updateDir, finalFileName + ".part");
+        string finalPath = Path.Combine(updateDir, finalFileName);
 
         using HttpResponseMessage resp = await GetWithSafeRedirectsAsync(downloadUrl, "application/octet-stream", null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
-        await using Stream input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        bool ok = await StreamAndVerifySha256Async(input, targetPath, expected, MaxExeBytes, ct).ConfigureAwait(false);
-        if (!ok)
+        try
         {
-            throw new InvalidOperationException("İndirilen dosyanın SHA-256 özeti uyuşmadı; dosya güvenlik gereği silindi.");
+            await using Stream input = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            bool ok = await StreamAndVerifySha256Async(input, partPath, expected, MaxExeBytes, ct).ConfigureAwait(false);
+            if (!ok)
+            {
+                throw new InvalidOperationException("İndirilen dosyanın SHA-256 özeti uyuşmadı; dosya güvenlik gereği silindi.");
+            }
+
+            File.Move(partPath, finalPath, overwrite: true);
+            return finalPath;
+        }
+        catch
+        {
+            TryDelete(partPath);
+            throw;
+        }
+    }
+
+    private static void CleanupOldUpdateFiles(string updateDir)
+    {
+        try
+        {
+            foreach (string pattern in new[] { "*.exe", "*.part" })
+            {
+                foreach (string file in Directory.GetFiles(updateDir, pattern))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch
+                    {
+                        // Ignore files locked by a previous installer process.
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore directory enumeration race.
+        }
+    }
+
+    private static string ResolveSafeVersionToken(string? cachedVersion, string downloadUrl)
+    {
+        string raw = (cachedVersion ?? "").Trim().TrimStart('v', 'V');
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            Match m = VersionTokenRegex.Match(downloadUrl ?? "");
+            if (m.Success)
+            {
+                raw = m.Groups[1].Value;
+            }
         }
 
-        return targetPath;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "latest";
+        }
+
+        var sb = new StringBuilder(raw.Length);
+        foreach (char c in raw)
+        {
+            if (char.IsLetterOrDigit(c) || c is '.' or '_' or '-')
+            {
+                sb.Append(c);
+            }
+        }
+        return sb.Length > 0 ? sb.ToString() : "latest";
     }
 
     public static string ResolveSafeUpdateFileName(string? assetName, string downloadUrl)
