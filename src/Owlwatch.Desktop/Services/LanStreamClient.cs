@@ -21,10 +21,12 @@ public sealed record ViewerFrameEvent(
 );
 
 /// <summary>
-/// Kapalı Devre LAN veya doğrudan IP:Port uç noktasına PIN ile bağlanıp kareleri çeken istemci.
+/// Android `HttpStreamViewerClient.kt` ile 1-1 eşleşen, proxy'siz (`UseProxy = false`),
+/// HTTP/1.1 Keep-Alive ve otomatik resync destekli LAN/IP:Port izleme istemcisi.
 /// </summary>
 public sealed class LanStreamClient : IDisposable
 {
+    private const int ReadTimeoutMs = 8_000;
     private static readonly Regex HostPortExtractRegex = new(
         @"([0-9a-zA-Z._-]+:\d{2,5})",
         RegexOptions.Compiled);
@@ -41,14 +43,20 @@ public sealed class LanStreamClient : IDisposable
 
     public LanStreamClient()
     {
-        _http = new HttpClient(new SocketsHttpHandler
+        var handler = new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(4),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(8),
+            UseProxy = false,
+            UseCookies = false,
+            AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None
-        })
+        };
+
+        _http = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(8)
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 
@@ -65,7 +73,7 @@ public sealed class LanStreamClient : IDisposable
         _cts = new CancellationTokenSource();
         CancellationToken ct = _cts.Token;
 
-        _ = Task.Run(() => PollLoopAsync(_baseUrl, validPin, viewerId, ct), ct);
+        _ = Task.Run(() => PollLoopAsync(_baseUrl, endpoint, validPin, viewerId, ct), ct);
     }
 
     public async Task SendCommandAsync(object commandPayload, CancellationToken ct = default)
@@ -79,14 +87,21 @@ public sealed class LanStreamClient : IDisposable
             throw new InvalidOperationException("Aktif LAN izleme bağlantısı yok.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/command");
+        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        reqCts.CancelAfter(ReadTimeoutMs);
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/command")
+        {
+            Version = HttpVersion.Version11
+        };
+        req.Headers.ConnectionClose = false;
         req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
         if (!string.IsNullOrEmpty(viewerId))
         {
             req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
         }
         req.Content = new StringContent(JsonSerializer.Serialize(commandPayload), Encoding.UTF8, "application/json");
-        using HttpResponseMessage resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using HttpResponseMessage resp = await _http.SendAsync(req, reqCts.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
     }
 
@@ -110,7 +125,11 @@ public sealed class LanStreamClient : IDisposable
                 try
                 {
                     using var quickCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
-                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{prevUrl}/command");
+                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{prevUrl}/command")
+                    {
+                        Version = HttpVersion.Version11
+                    };
+                    req.Headers.ConnectionClose = false;
                     req.Headers.TryAddWithoutValidation("X-Owl-Pin", prevPin);
                     if (!string.IsNullOrEmpty(prevViewerId))
                     {
@@ -127,10 +146,11 @@ public sealed class LanStreamClient : IDisposable
         }
     }
 
-    private async Task PollLoopAsync(string baseUrl, string pin, string viewerId, CancellationToken ct)
+    private async Task PollLoopAsync(string baseUrl, string endpoint, string pin, string viewerId, CancellationToken ct)
     {
         long afterSeq = 0;
-        bool initialErrorReported = false;
+        int consecutiveErrors = 0;
+        bool hadFrame = false;
         var frameTimes = new Queue<long>();
         string wakeHost = Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : "";
 
@@ -138,11 +158,22 @@ public sealed class LanStreamClient : IDisposable
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/frame?afterSeq={afterSeq}&wait=1");
+                using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                reqCts.CancelAfter(ReadTimeoutMs);
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/frame?afterSeq={afterSeq}&wait=1")
+                {
+                    Version = HttpVersion.Version11
+                };
+                req.Headers.ConnectionClose = false;
                 req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
                 req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
 
-                using HttpResponseMessage resp = await _http.SendAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+                using HttpResponseMessage resp = await _http.SendAsync(
+                    req,
+                    HttpCompletionOption.ResponseContentRead,
+                    reqCts.Token).ConfigureAwait(false);
+
                 if (resp.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     ErrorOccurred?.Invoke("PIN kodu hatalı veya reddedildi.");
@@ -159,25 +190,28 @@ public sealed class LanStreamClient : IDisposable
 
                 if (resp.StatusCode == HttpStatusCode.NoContent)
                 {
+                    consecutiveErrors = 0;
                     continue;
                 }
 
                 if (!resp.IsSuccessStatusCode)
                 {
-                    if (afterSeq == 0 && !initialErrorReported)
-                    {
-                        initialErrorReported = true;
-                        ErrorOccurred?.Invoke($"Yayıncı bağlantı hatası: HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase ?? "Yanıt yok"}).");
-                    }
-                    await Task.Delay(500, ct).ConfigureAwait(false);
+                    consecutiveErrors++;
+                    afterSeq = 0;
+                    ErrorOccurred?.Invoke($"Bağlantı bekleniyor: HTTP {(int)resp.StatusCode} ({endpoint})");
+                    int errDelay = hadFrame && consecutiveErrors < 3 ? 200 : 500;
+                    await Task.Delay(errDelay, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                byte[] bytes = await resp.Content.ReadAsByteArrayAsync(reqCts.Token).ConfigureAwait(false);
                 if (bytes.Length < 4)
                 {
                     continue;
                 }
+
+                consecutiveErrors = 0;
+                hadFrame = true;
 
                 if (TryGetHeaderLong(resp, "X-Owl-Seq", out long seq))
                 {
@@ -195,9 +229,13 @@ public sealed class LanStreamClient : IDisposable
                     frameTimes.Dequeue();
                 }
 
-                double fps = frameTimes.Count >= 2
+                double rollingFps = frameTimes.Count >= 2
                     ? Math.Round((frameTimes.Count - 1) / Math.Max(0.25, (nowMs - frameTimes.Peek()) / 1000.0), 1)
                     : 1.0;
+
+                double fps = TryGetHeaderDouble(resp, "X-Owl-Fps", out double serverFps) && serverFps > 0
+                    ? Math.Round(serverFps, 1)
+                    : rollingFps;
 
                 int battery = TryGetHeaderInt(resp, "X-Owl-Battery", out int parsedBat) && parsedBat is >= 0 and <= 100
                     ? parsedBat
@@ -217,24 +255,15 @@ public sealed class LanStreamClient : IDisposable
             {
                 break;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-                if (afterSeq == 0 && !initialErrorReported)
-                {
-                    initialErrorReported = true;
-                }
-                ErrorOccurred?.Invoke($"LAN bağlantı hatası: {ex.Message}");
-                SendBestEffortWakePing(wakeHost);
-                try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
-            }
             catch (Exception ex)
             {
-                if (afterSeq == 0 && !initialErrorReported)
-                {
-                    initialErrorReported = true;
-                }
-                ErrorOccurred?.Invoke($"LAN bağlantı hatası: {ex.Message}");
-                try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
+                consecutiveErrors++;
+                afterSeq = 0;
+                SendBestEffortWakePing(wakeHost);
+                ErrorOccurred?.Invoke($"Bağlantı bekleniyor: {ex.GetType().Name}: {ex.Message} ({endpoint})");
+
+                int delayMs = hadFrame && consecutiveErrors < 3 ? 200 : 500;
+                try { await Task.Delay(delayMs, ct).ConfigureAwait(false); } catch { break; }
             }
         }
     }

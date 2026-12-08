@@ -1300,26 +1300,53 @@
     }
   }
 
+  function loadImageElement(rawFrame) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        resolve(img);
+      };
+      img.onerror = function () {
+        reject(new Error("JPEG kare yüklenemedi."));
+      };
+      img.src = rawFrame.indexOf("data:") === 0
+        ? rawFrame
+        : ("data:image/jpeg;base64," + rawFrame);
+    });
+  }
+
+  function decodeFrameSource(rawFrame) {
+    if (typeof createImageBitmap === "function") {
+      try {
+        var blob = base64ToBlob(rawFrame, "image/jpeg");
+        return createImageBitmap(blob).catch(function () {
+          return loadImageElement(rawFrame);
+        });
+      } catch (_) {
+        return loadImageElement(rawFrame);
+      }
+    }
+    return loadImageElement(rawFrame);
+  }
+
   function handleIncomingViewerFrame(frame) {
     if (document.visibilityState === "hidden") return;
     var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
     if (!state.viewerConnected || !rawFrame) return;
-    if (typeof createImageBitmap !== "function") return;
 
     ensureViewerEnhancer();
     state.renderGen += 1;
     var myGen = state.renderGen;
-    var blob = base64ToBlob(rawFrame, "image/jpeg");
 
-    createImageBitmap(blob).then(function (bitmap) {
+    decodeFrameSource(rawFrame).then(function (drawable) {
       try {
         if (!state.viewerConnected || myGen <= state.drawnGen) return;
         state.drawnGen = myGen;
         try {
-          drawViewerBitmap(bitmap);
+          drawViewerBitmap(drawable);
         } catch (drawErr) {
           console.error("Owlwatch drawViewerBitmap fallback:", drawErr);
-          drawRaw2DFallback(bitmap);
+          drawRaw2DFallback(drawable);
         }
         el.viewerWaiting.hidden = true;
 
@@ -1337,7 +1364,11 @@
           }
         }
 
-        el.hudRes.textContent = (frame.width || bitmap.width) + "×" + (frame.height || bitmap.height);
+        var w = frame.width || drawable.naturalWidth || drawable.width || 0;
+        var h = frame.height || drawable.naturalHeight || drawable.height || 0;
+        if (w && h) {
+          el.hudRes.textContent = w + "×" + h;
+        }
         if (typeof frame.battery === "number" && frame.battery >= 0) {
           el.hudBatteryVal.textContent = Math.round(frame.battery) + "%";
         }
@@ -1345,7 +1376,7 @@
           el.hudChargingIcon.hidden = !frame.charging;
         }
       } finally {
-        if (typeof bitmap.close === "function") bitmap.close();
+        if (drawable && typeof drawable.close === "function") drawable.close();
       }
     }).catch(function (err) {
       console.error("Owlwatch frame decode/render error:", err);
@@ -1893,7 +1924,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.7") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.8") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
