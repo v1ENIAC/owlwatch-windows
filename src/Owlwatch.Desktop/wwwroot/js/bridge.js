@@ -178,7 +178,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.7.5", latestVersion: "1.7.5", updateAvailable: false };
+        return { currentVersion: "1.7.6", latestVersion: "1.7.6", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:

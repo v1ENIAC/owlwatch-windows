@@ -185,7 +185,24 @@
     return Math.max(0, Math.min(1, n));
   }
 
-  function create(canvas) {
+  function probeWebGLSupport(glOpts) {
+    try {
+      var probe = document.createElement("canvas");
+      probe.width = 1;
+      probe.height = 1;
+      var pgl = probe.getContext("webgl2", glOpts) || probe.getContext("webgl", glOpts);
+      if (!pgl) return false;
+      var testProg = createProgram(pgl);
+      if (!testProg) return false;
+      pgl.deleteProgram(testProg);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function create(initialCanvas) {
+    var canvas = initialCanvas;
     var gl = null;
     var ctx2d = null;
     var program = null;
@@ -196,6 +213,38 @@
     var loc = null;
     var contextLost = false;
     var disposed = false;
+
+    function swapToFresh2DCanvas() {
+      if (ctx2d) return ctx2d;
+      if (gl) {
+        canvas.removeEventListener("webglcontextlost", onContextLost, false);
+        canvas.removeEventListener("webglcontextrestored", onContextRestored, false);
+        gl = null;
+      }
+      program = null;
+      vbo = null;
+      texture = null;
+      texW = 0;
+      texH = 0;
+
+      if (canvas && canvas.parentNode) {
+        var fresh = document.createElement("canvas");
+        fresh.id = canvas.id || "viewer-canvas";
+        fresh.className = canvas.className || "";
+        fresh.width = canvas.width || 1280;
+        fresh.height = canvas.height || 720;
+        var ariaLabel = canvas.getAttribute("aria-label");
+        if (ariaLabel) fresh.setAttribute("aria-label", ariaLabel);
+        canvas.parentNode.replaceChild(fresh, canvas);
+        canvas = fresh;
+      }
+      try {
+        ctx2d = canvas.getContext("2d");
+      } catch (_) {
+        ctx2d = null;
+      }
+      return ctx2d;
+    }
 
     function initWebGLResources() {
       if (!gl) return false;
@@ -246,24 +295,23 @@
       powerPreference: "high-performance"
     };
 
-    try {
-      gl = canvas.getContext("webgl2", glOpts) || canvas.getContext("webgl", glOpts);
-    } catch (_) {
-      gl = null;
-    }
-
-    if (gl) {
-      if (!initWebGLResources()) {
+    if (probeWebGLSupport(glOpts)) {
+      try {
+        gl = canvas.getContext("webgl2", glOpts) || canvas.getContext("webgl", glOpts);
+      } catch (_) {
         gl = null;
+      }
+      if (gl && !initWebGLResources()) {
+        swapToFresh2DCanvas();
       }
     }
 
     // NEVER call getContext('2d') on a canvas that has an active WebGL context
-    if (!gl) {
+    if (!gl && !ctx2d) {
       try {
         ctx2d = canvas.getContext("2d");
       } catch (_) {
-        ctx2d = null;
+        swapToFresh2DCanvas();
       }
     }
 
@@ -311,7 +359,15 @@
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       if (bitmap.width === texW && bitmap.height === texH) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+        try {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+        } catch (_) {
+          texW = 0;
+          texH = 0;
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+          texW = bitmap.width;
+          texH = bitmap.height;
+        }
       } else {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
         texW = bitmap.width;
@@ -362,11 +418,21 @@
     return {
       draw: function (bitmap, rotationDeg, config) {
         if (disposed || !bitmap) return;
-        if (gl) {
-          drawWebGL(bitmap, rotationDeg, config || {});
-        } else {
-          draw2DFallback(bitmap, rotationDeg, config || {});
+        if (gl && !contextLost) {
+          try {
+            drawWebGL(bitmap, rotationDeg, config || {});
+            return;
+          } catch (_) {
+            swapToFresh2DCanvas();
+          }
         }
+        if (!ctx2d) {
+          swapToFresh2DCanvas();
+        }
+        draw2DFallback(bitmap, rotationDeg, config || {});
+      },
+      getCanvas: function () {
+        return canvas;
       },
       isWebGL: function () {
         return Boolean(gl && !contextLost);

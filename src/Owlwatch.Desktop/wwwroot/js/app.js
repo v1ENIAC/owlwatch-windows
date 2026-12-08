@@ -1129,7 +1129,7 @@
         lastConnectedAt: Date.now()
       };
     } else if (state.viewerMode === "lan") {
-      var lanEndpoint = (el.vLanHost.value || "").trim();
+      var lanEndpoint = normalizeEndpoint(el.vLanHost.value);
       var lanPin = (el.vLanPin.value || "").trim();
       if (!lanEndpoint) {
         showToast("Lütfen yerel ağdaki bir yayıncıyı seçin veya IP:Port girin.");
@@ -1148,7 +1148,7 @@
         lastConnectedAt: Date.now()
       };
     } else {
-      var remoteEndpoint = (el.vRemoteHost.value || "").trim();
+      var remoteEndpoint = normalizeEndpoint(el.vRemoteHost.value);
       var remotePin = (el.vRemotePin.value || "").trim();
       if (!remoteEndpoint) {
         showToast("Lütfen hedef Uzak IP:Port adresini girin.");
@@ -1233,25 +1233,80 @@
     return new Blob([bytes], { type: mime || "image/jpeg" });
   }
 
+  function normalizeEndpoint(raw) {
+    return String(raw || "")
+      .trim()
+      .replace(/^Owlwatch:\s*/i, "")
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/+$/, "")
+      .trim();
+  }
+
   function ensureViewerEnhancer() {
     if (!viewerEnhancer && enhancerLib && el.viewerCanvas) {
       viewerEnhancer = enhancerLib.create(el.viewerCanvas);
+      if (viewerEnhancer && typeof viewerEnhancer.getCanvas === "function") {
+        el.viewerCanvas = viewerEnhancer.getCanvas();
+      }
     }
     return viewerEnhancer;
   }
 
+  function drawRaw2DFallback(bitmap) {
+    if (!el.viewerCanvas) return;
+    var ctx = null;
+    try {
+      ctx = el.viewerCanvas.getContext("2d");
+    } catch (_) {
+      ctx = null;
+    }
+    if (!ctx && el.viewerCanvas.parentNode) {
+      var fresh = document.createElement("canvas");
+      fresh.id = el.viewerCanvas.id || "viewer-canvas";
+      fresh.className = el.viewerCanvas.className || "";
+      fresh.width = bitmap.width || 1280;
+      fresh.height = bitmap.height || 720;
+      el.viewerCanvas.parentNode.replaceChild(fresh, el.viewerCanvas);
+      el.viewerCanvas = fresh;
+      ctx = fresh.getContext("2d");
+    }
+    if (!ctx) return;
+
+    var rot = ((state.viewerRotation || 0) % 360 + 360) % 360;
+    var rotated = rot === 90 || rot === 270;
+    var targetW = rotated ? bitmap.height : bitmap.width;
+    var targetH = rotated ? bitmap.width : bitmap.height;
+    if (el.viewerCanvas.width !== targetW || el.viewerCanvas.height !== targetH) {
+      el.viewerCanvas.width = targetW;
+      el.viewerCanvas.height = targetH;
+    }
+    ctx.save();
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.translate(targetW / 2, targetH / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+    ctx.restore();
+  }
+
   function drawViewerBitmap(bitmap) {
     var enh = ensureViewerEnhancer();
-    if (!enh) return;
+    if (!enh) {
+      drawRaw2DFallback(bitmap);
+      return;
+    }
     enh.draw(bitmap, state.viewerRotation, getEnhancementConfig());
+    if (typeof enh.getCanvas === "function") {
+      el.viewerCanvas = enh.getCanvas();
+    }
   }
 
   function handleIncomingViewerFrame(frame) {
-    if (document.hidden === true) return;
+    if (document.visibilityState === "hidden") return;
     var rawFrame = frame && (frame.jpegBase64 || frame.dataUrl);
     if (!state.viewerConnected || !rawFrame) return;
     if (typeof createImageBitmap !== "function") return;
 
+    ensureViewerEnhancer();
     state.renderGen += 1;
     var myGen = state.renderGen;
     var blob = base64ToBlob(rawFrame, "image/jpeg");
@@ -1260,7 +1315,12 @@
       try {
         if (!state.viewerConnected || myGen <= state.drawnGen) return;
         state.drawnGen = myGen;
-        drawViewerBitmap(bitmap);
+        try {
+          drawViewerBitmap(bitmap);
+        } catch (drawErr) {
+          console.error("Owlwatch drawViewerBitmap fallback:", drawErr);
+          drawRaw2DFallback(bitmap);
+        }
         el.viewerWaiting.hidden = true;
 
         var now = performance.now();
@@ -1287,7 +1347,12 @@
       } finally {
         if (typeof bitmap.close === "function") bitmap.close();
       }
-    }).catch(function () {});
+    }).catch(function (err) {
+      console.error("Owlwatch frame decode/render error:", err);
+      if (state.viewerConnected && el.viewerWaiting && !el.viewerWaiting.hidden) {
+        el.viewerWaitingSub.textContent = "Kare işlenemedi: " + ((err && err.message) || "bilinmeyen hata");
+      }
+    });
   }
 
   // Hidden 30-Tap + Master Password Unlock Logic
@@ -1828,7 +1893,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.5") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.6") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1898,9 +1963,29 @@
       }
     });
 
+    bridge.on("viewer.error", function (info) {
+      var msg = typeof info === "string" ? info : (info && (info.error || info.message));
+      if (!msg) return;
+      showToast(msg);
+      if (el.viewerWaiting && !el.viewerWaiting.hidden && el.viewerWaitingSub) {
+        el.viewerWaitingTitle.textContent = "Bağlantı Hatası";
+        el.viewerWaitingSub.textContent = msg;
+      }
+    });
+
     bridge.on("app.toast", function (info) {
       var msg = typeof info === "string" ? info : (info && info.message);
-      if (msg) showToast(msg);
+      if (!msg) return;
+      showToast(msg);
+      if (
+        state.viewerConnected &&
+        el.viewerWaiting &&
+        !el.viewerWaiting.hidden &&
+        el.viewerWaitingSub &&
+        /hata|error|reddedildi|başarısız|yanlış|pin|timeout|zaman aşımı|kapalı|bulunamadı/i.test(msg)
+      ) {
+        el.viewerWaitingSub.textContent = msg;
+      }
     });
   }
 

@@ -20,7 +20,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.7.5";
+    public const string AppVersion = "1.7.6";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -719,6 +719,10 @@ public sealed class WebBridgeRouter : IDisposable
     private async Task<object> HandleViewerCommandAsync(JsonElement? payload)
     {
         string cmdType = ReadFirstString(payload, ["type", "cmd"]).ToLowerInvariant();
+        if (cmdType == "audio")
+        {
+            return new { sent = true, ignored = false };
+        }
         if (cmdType is not ("flash" or "disconnect" or "quality"))
         {
             throw new ArgumentException($"Geçersiz izleyici komutu: {cmdType}");

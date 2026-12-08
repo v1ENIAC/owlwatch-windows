@@ -122,6 +122,7 @@ public sealed class LanStreamClient : IDisposable
     private async Task PollLoopAsync(string baseUrl, string pin, string viewerId, CancellationToken ct)
     {
         long afterSeq = 0;
+        bool initialErrorReported = false;
         var frameTimes = new Queue<long>();
 
         while (!ct.IsCancellationRequested)
@@ -154,6 +155,11 @@ public sealed class LanStreamClient : IDisposable
 
                 if (!resp.IsSuccessStatusCode)
                 {
+                    if (afterSeq == 0 && !initialErrorReported)
+                    {
+                        initialErrorReported = true;
+                        ErrorOccurred?.Invoke($"Yayıncı bağlantı hatası: HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase ?? "Yanıt yok"}).");
+                    }
                     await Task.Delay(500, ct).ConfigureAwait(false);
                     continue;
                 }
@@ -204,15 +210,40 @@ public sealed class LanStreamClient : IDisposable
             }
             catch (Exception ex)
             {
+                if (afterSeq == 0 && !initialErrorReported)
+                {
+                    initialErrorReported = true;
+                }
                 ErrorOccurred?.Invoke($"LAN bağlantı hatası: {ex.Message}");
                 try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
             }
         }
     }
 
-    private static string NormalizeEndpoint(string raw, int defaultPort)
+    public static string NormalizeEndpoint(string raw, int defaultPort)
     {
-        string trimmed = raw.Trim();
+        string trimmed = (raw ?? "").Trim();
+        if (trimmed.StartsWith("Owlwatch:", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["Owlwatch:".Length..].Trim();
+        }
+
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["http://".Length..];
+        }
+        else if (trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["https://".Length..];
+        }
+
+        trimmed = trimmed.Trim().Trim('/');
+        int slashIdx = trimmed.IndexOf('/');
+        if (slashIdx >= 0)
+        {
+            trimmed = trimmed[..slashIdx].Trim();
+        }
+
         if (string.IsNullOrEmpty(trimmed))
         {
             throw new ArgumentException("IP adresi boş olamaz.");

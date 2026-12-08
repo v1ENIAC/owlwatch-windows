@@ -35,6 +35,15 @@ public sealed class SecurityAndProtocolTests
     }
 
     [Fact]
+    public void LanStreamClient_NormalizeEndpoint_StripsPrefixesAndSlashes()
+    {
+        Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("http://192.168.1.107:41890/", 41890));
+        Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("HTTPS://192.168.1.107:41890/frame", 41890));
+        Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("Owlwatch: 192.168.1.107:41890", 41890));
+        Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("192.168.1.107", 41890));
+    }
+
+    [Fact]
     public void LanStreamServer_Enforces_MaxFiveConcurrentViewers()
     {
         Assert.Equal(5, LanStreamServer.MaxConcurrentViewers);
