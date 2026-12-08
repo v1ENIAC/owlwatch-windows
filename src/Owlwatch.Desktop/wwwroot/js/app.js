@@ -1893,7 +1893,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.6") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.7") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1977,13 +1977,7 @@
       var msg = typeof info === "string" ? info : (info && info.message);
       if (!msg) return;
       showToast(msg);
-      if (
-        state.viewerConnected &&
-        el.viewerWaiting &&
-        !el.viewerWaiting.hidden &&
-        el.viewerWaitingSub &&
-        /hata|error|reddedildi|başarısız|yanlış|pin|timeout|zaman aşımı|kapalı|bulunamadı/i.test(msg)
-      ) {
+      if (state.viewerConnected && el.viewerWaiting && !el.viewerWaiting.hidden && el.viewerWaitingSub) {
         el.viewerWaitingSub.textContent = msg;
       }
     });

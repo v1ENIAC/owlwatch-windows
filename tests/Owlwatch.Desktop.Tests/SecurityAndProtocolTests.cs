@@ -40,6 +40,7 @@ public sealed class SecurityAndProtocolTests
         Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("http://192.168.1.107:41890/", 41890));
         Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("HTTPS://192.168.1.107:41890/frame", 41890));
         Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("Owlwatch: 192.168.1.107:41890", 41890));
+        Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("Owlwatch: 192.168.1.107:41890 (PIN: 1234)", 41890));
         Assert.Equal("192.168.1.107:41890", LanStreamClient.NormalizeEndpoint("192.168.1.107", 41890));
     }
 

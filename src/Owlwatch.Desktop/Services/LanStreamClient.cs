@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Owlwatch.Desktop.Security;
 
 namespace Owlwatch.Desktop.Services;
@@ -23,6 +25,11 @@ public sealed record ViewerFrameEvent(
 /// </summary>
 public sealed class LanStreamClient : IDisposable
 {
+    private static readonly Regex HostPortExtractRegex = new(
+        @"([0-9a-zA-Z._-]+:\d{2,5})",
+        RegexOptions.Compiled);
+    private static readonly byte[] WakeProbeBytes = Encoding.UTF8.GetBytes(LanDiscoveryService.AndroidProbePayload);
+
     private readonly HttpClient _http;
     private CancellationTokenSource? _cts;
     private string? _baseUrl;
@@ -36,6 +43,7 @@ public sealed class LanStreamClient : IDisposable
     {
         _http = new HttpClient(new SocketsHttpHandler
         {
+            ConnectTimeout = TimeSpan.FromSeconds(4),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             AutomaticDecompression = DecompressionMethods.None
         })
@@ -124,6 +132,7 @@ public sealed class LanStreamClient : IDisposable
         long afterSeq = 0;
         bool initialErrorReported = false;
         var frameTimes = new Queue<long>();
+        string wakeHost = Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : "";
 
         while (!ct.IsCancellationRequested)
         {
@@ -204,9 +213,19 @@ public sealed class LanStreamClient : IDisposable
                 string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
                 FrameReceived?.Invoke(new ViewerFrameEvent(dataUrl, afterSeq, battery, charging, tempC, flashOn, mode, fps));
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                if (afterSeq == 0 && !initialErrorReported)
+                {
+                    initialErrorReported = true;
+                }
+                ErrorOccurred?.Invoke($"LAN bağlantı hatası: {ex.Message}");
+                SendBestEffortWakePing(wakeHost);
+                try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
             }
             catch (Exception ex)
             {
@@ -217,6 +236,24 @@ public sealed class LanStreamClient : IDisposable
                 ErrorOccurred?.Invoke($"LAN bağlantı hatası: {ex.Message}");
                 try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
             }
+        }
+    }
+
+    private static void SendBestEffortWakePing(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return;
+        }
+
+        try
+        {
+            using var udp = new UdpClient();
+            udp.Send(WakeProbeBytes, WakeProbeBytes.Length, host, LanDiscoveryService.AndroidDiscoveryPort);
+        }
+        catch
+        {
+            // Best-effort ARP/Wi-Fi wake ping; ignore transient socket errors.
         }
     }
 
@@ -235,6 +272,12 @@ public sealed class LanStreamClient : IDisposable
         else if (trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed["https://".Length..];
+        }
+
+        Match hostPortMatch = HostPortExtractRegex.Match(trimmed);
+        if (hostPortMatch.Success)
+        {
+            return hostPortMatch.Groups[1].Value.Trim();
         }
 
         trimmed = trimmed.Trim().Trim('/');
