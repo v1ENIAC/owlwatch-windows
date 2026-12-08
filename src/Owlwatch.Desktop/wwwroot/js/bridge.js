@@ -34,6 +34,11 @@
     imageEnhancementDenoise: 40,
     imageEnhancementLowLight: 35,
     imageEnhancementAllQualities: true,
+    fpsLimitUnlocked: false,
+    sdMaxFps: 15,
+    hdMaxFps: 20,
+    fhdMaxFps: 20,
+    defaultQuality: "sd",
     tieneDiagaUnlocked: false
   };
   var mockTdPaired = false;
@@ -173,7 +178,7 @@
         mockTdPaired = false;
         return { paired: false };
       case "ota.check":
-        return { currentVersion: "1.7.4", latestVersion: "1.7.4", updateAvailable: false };
+        return { currentVersion: "1.7.5", latestVersion: "1.7.5", updateAvailable: false };
       case "ota.downloadAndVerify":
         return { verified: true, message: "Sürüm doğrulandı." };
       default:

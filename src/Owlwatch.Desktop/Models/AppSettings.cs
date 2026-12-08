@@ -67,7 +67,7 @@ public sealed class AppSettings
     public string DefaultRole { get; set; } = "both";
 
     [JsonPropertyName("defaultQuality")]
-    public string DefaultQuality { get; set; } = "hd";
+    public string DefaultQuality { get; set; } = "sd";
 
     [JsonPropertyName("defaultCameraId")]
     public string DefaultCameraId { get; set; } = "";
@@ -77,6 +77,18 @@ public sealed class AppSettings
 
     [JsonPropertyName("tieneDiagaUnlocked")]
     public bool TieneDiagaUnlocked { get; set; } = false;
+
+    [JsonPropertyName("fpsLimitUnlocked")]
+    public bool FpsLimitUnlocked { get; set; } = false;
+
+    [JsonPropertyName("sdMaxFps")]
+    public int SdMaxFps { get; set; } = 15;
+
+    [JsonPropertyName("hdMaxFps")]
+    public int HdMaxFps { get; set; } = 20;
+
+    [JsonPropertyName("fhdMaxFps")]
+    public int FhdMaxFps { get; set; } = 20;
 
     [JsonPropertyName("launchAtStartup")]
     public bool LaunchAtStartup { get; set; } = false;
@@ -143,10 +155,10 @@ public sealed class AppSettings
             role = "both";
         }
 
-        string quality = DefaultQuality?.Trim().ToLowerInvariant() ?? "hd";
+        string quality = DefaultQuality?.Trim().ToLowerInvariant() ?? "sd";
         if (quality is not ("sd" or "hd" or "fhd"))
         {
-            quality = "hd";
+            quality = "sd";
         }
 
         int port = LanPort is >= 1024 and <= 65535 ? LanPort : 41890;
@@ -176,6 +188,10 @@ public sealed class AppSettings
             DefaultCameraId = (DefaultCameraId ?? "").Trim(),
             CustomBackgroundPath = (CustomBackgroundPath ?? "").Trim(),
             TieneDiagaUnlocked = TieneDiagaUnlocked,
+            FpsLimitUnlocked = FpsLimitUnlocked,
+            SdMaxFps = Math.Clamp(SdMaxFps, 1, 30),
+            HdMaxFps = Math.Clamp(HdMaxFps, 1, 30),
+            FhdMaxFps = Math.Clamp(FhdMaxFps, 1, 30),
             LaunchAtStartup = LaunchAtStartup,
             MinimizeToTray = MinimizeToTray,
             HardwareAcceleration = HardwareAcceleration,

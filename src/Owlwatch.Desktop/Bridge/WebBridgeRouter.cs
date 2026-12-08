@@ -20,7 +20,7 @@ public interface IWindowBridgeHost
 
 public sealed class WebBridgeRouter : IDisposable
 {
-    public const string AppVersion = "1.7.4";
+    public const string AppVersion = "1.7.5";
     public const string AppPublisher = "ProjectTieneDiaga";
     public const string AppLicense = "MIT";
 
@@ -68,18 +68,46 @@ public sealed class WebBridgeRouter : IDisposable
         _lanStreamServer.ViewersChanged += (count, viewers) =>
             PushEvent("broadcast.viewersChanged", new { count, viewers });
         _lanStreamServer.CommandReceived += (cmdType, rawPayload) =>
+        {
             PushEvent("broadcast.command", new { type = cmdType, payload = rawPayload });
+            if (string.Equals(cmdType, "quality", StringComparison.OrdinalIgnoreCase))
+            {
+                string preset = ReadFirstString(rawPayload, ["preset", "quality", "mode"], "sd").ToLowerInvariant();
+                PushEvent("broadcast.quality", new { preset, quality = preset, payload = rawPayload });
+            }
+        };
         _lanStreamClient.FrameReceived += frame => PushViewerFrame(frame);
         _lanStreamClient.ErrorOccurred += msg =>
             PushEvent("app.toast", new { level = "error", message = msg });
 
         _btTransport.FrameReceived += frame => PushViewerFrame(frame);
         _btTransport.CommandReceived += (cmdType, rawPayload) =>
+        {
             PushEvent("broadcast.command", new { type = cmdType, payload = rawPayload });
+            if (string.Equals(cmdType, "quality", StringComparison.OrdinalIgnoreCase))
+            {
+                string preset = ExtractQualityPresetFromRawJson(rawPayload);
+                PushEvent("broadcast.quality", new { preset, quality = preset });
+            }
+        };
         _btTransport.ViewersChanged += (count, viewers) =>
             PushEvent("broadcast.viewersChanged", new { count, viewers });
         _btTransport.ErrorOccurred += msg =>
             PushEvent("app.toast", new { level = "error", message = msg });
+    }
+
+    private static string ExtractQualityPresetFromRawJson(string rawJson)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(rawJson);
+            string preset = ReadFirstString(doc.RootElement, ["preset", "quality", "mode"], "sd").ToLowerInvariant();
+            return preset is "sd" or "hd" or "fhd" ? preset : "sd";
+        }
+        catch
+        {
+            return "sd";
+        }
     }
 
     private void PushViewerFrame(ViewerFrameEvent frame)
@@ -182,6 +210,23 @@ public sealed class WebBridgeRouter : IDisposable
                 if (!HasProperty(payload, "connectionHistory"))
                 {
                     incoming.ConnectionHistory = existing.ConnectionHistory;
+                }
+
+                if (!HasProperty(payload, "fpsLimitUnlocked"))
+                {
+                    incoming.FpsLimitUnlocked = existing.FpsLimitUnlocked;
+                }
+                if (!HasProperty(payload, "sdMaxFps"))
+                {
+                    incoming.SdMaxFps = existing.SdMaxFps;
+                }
+                if (!HasProperty(payload, "hdMaxFps"))
+                {
+                    incoming.HdMaxFps = existing.HdMaxFps;
+                }
+                if (!HasProperty(payload, "fhdMaxFps"))
+                {
+                    incoming.FhdMaxFps = existing.FhdMaxFps;
                 }
 
                 if (!HasProperty(payload, "pinLocalSettings"))
@@ -448,6 +493,10 @@ public sealed class WebBridgeRouter : IDisposable
             customBackgroundPath = s.CustomBackgroundPath,
             customBackgroundDataUrl = SettingsService.ReadCustomBackgroundDataUrl(s.CustomBackgroundPath),
             tieneDiagaUnlocked = s.TieneDiagaUnlocked,
+            fpsLimitUnlocked = s.FpsLimitUnlocked,
+            sdMaxFps = s.SdMaxFps,
+            hdMaxFps = s.HdMaxFps,
+            fhdMaxFps = s.FhdMaxFps,
             launchAtStartup = s.LaunchAtStartup,
             minimizeToTray = s.MinimizeToTray,
             hardwareAcceleration = s.HardwareAcceleration,
@@ -567,7 +616,7 @@ public sealed class WebBridgeRouter : IDisposable
 
         byte[] jpegBytes = Convert.FromBase64String(base64);
         bool flashOn = ReadBool(payload, "flashOn", false);
-        string quality = ReadString(payload, "mode", "hd");
+        string quality = ReadString(payload, "mode", "sd");
 
         if (_activeBroadcastMode == "bluetooth")
         {
@@ -675,10 +724,11 @@ public sealed class WebBridgeRouter : IDisposable
             throw new ArgumentException($"Geçersiz izleyici komutu: {cmdType}");
         }
 
+        string qualityPreset = ReadFirstString(payload, ["preset", "quality", "mode"], "sd").ToLowerInvariant();
         object cmdObj = cmdType switch
         {
             "flash" => new { type = "flash", enabled = ReadBool(payload, "enabled", false) },
-            "quality" => new { type = "quality", preset = ReadString(payload, "preset", "hd").ToLowerInvariant() },
+            "quality" => new { type = "quality", preset = qualityPreset },
             _ => new { type = "disconnect" }
         };
 

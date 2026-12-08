@@ -51,7 +51,7 @@ public sealed class GitHubOtaService : IDisposable
     public static string GetCurrentVersionString()
     {
         Version? v = Assembly.GetExecutingAssembly().GetName().Version;
-        return v is null ? "1.7.4" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+        return v is null ? "1.7.5" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
     }
 
     public static bool IsNewerVersion(string currentVersion, string candidateVersion)

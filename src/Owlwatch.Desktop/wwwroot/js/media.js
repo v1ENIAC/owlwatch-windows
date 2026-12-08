@@ -7,7 +7,10 @@
   var offscreenCanvas = null;
   var offscreenCtx = null;
   var frameSeq = 0;
-  var adaptiveQuality = 0.68;
+  var adaptiveQuality = 0.50;
+  var targetIntervalMs = 67;
+  var targetMaxWidth = 854;
+  var targetMaxHeight = 480;
   var capturing = false;
 
   async function enumerateDevices() {
@@ -47,13 +50,15 @@
     }
 
     var opts = options || {};
-    var targetFps = opts.fps || 18;
-    var intervalMs = Math.max(45, Math.round(1000 / targetFps));
+    var targetFps = Math.max(1, Math.min(30, Number(opts.fps) || 15));
+    targetIntervalMs = Math.max(33, Math.round(1000 / targetFps));
+    targetMaxWidth = Number(opts.width) || 854;
+    targetMaxHeight = Number(opts.height) || 480;
 
     var videoConstraints = {
-      width: { ideal: opts.width || 1280 },
-      height: { ideal: opts.height || 720 },
-      frameRate: { ideal: targetFps, max: 24 }
+      width: { ideal: targetMaxWidth },
+      height: { ideal: targetMaxHeight },
+      frameRate: { ideal: targetFps, max: 30 }
     };
     if (opts.deviceId) {
       videoConstraints.deviceId = { exact: opts.deviceId };
@@ -81,10 +86,13 @@
     function tickCapture() {
       if (!capturing || !offscreenVideo || !offscreenCtx) return;
 
-      var w = offscreenVideo.videoWidth || 0;
-      var h = offscreenVideo.videoHeight || 0;
+      var vw = offscreenVideo.videoWidth || 0;
+      var vh = offscreenVideo.videoHeight || 0;
 
-      if (w > 0 && h > 0) {
+      if (vw > 0 && vh > 0) {
+        var scale = Math.min(1, targetMaxWidth / vw, targetMaxHeight / vh);
+        var w = Math.max(2, Math.round(vw * scale) & ~1);
+        var h = Math.max(2, Math.round(vh * scale) & ~1);
         if (offscreenCanvas.width !== w || offscreenCanvas.height !== h) {
           offscreenCanvas.width = w;
           offscreenCanvas.height = h;
@@ -123,7 +131,7 @@
 
       if (capturing) {
         var idle = typeof opts.hasActiveConsumers === "function" && !opts.hasActiveConsumers();
-        captureTimer = setTimeout(tickCapture, idle ? 1000 : intervalMs);
+        captureTimer = setTimeout(tickCapture, idle ? 1000 : targetIntervalMs);
       }
     }
 
@@ -208,10 +216,28 @@
     };
   }
 
+  function setCaptureProfile(profile) {
+    if (!profile || typeof profile !== "object") return;
+    if (typeof profile.fps === "number" && profile.fps >= 1) {
+      var clampedFps = Math.max(1, Math.min(30, profile.fps));
+      targetIntervalMs = Math.max(33, Math.round(1000 / clampedFps));
+    }
+    if (typeof profile.quality === "number") {
+      adaptiveQuality = Math.max(0.35, Math.min(0.88, profile.quality));
+    }
+    if (typeof profile.width === "number" && profile.width > 0) {
+      targetMaxWidth = profile.width;
+    }
+    if (typeof profile.height === "number" && profile.height > 0) {
+      targetMaxHeight = profile.height;
+    }
+  }
+
   global.OwlMedia = {
     enumerateDevices: enumerateDevices,
     startOffscreenCapture: startOffscreenCapture,
     stopOffscreenCapture: stopOffscreenCapture,
+    setCaptureProfile: setCaptureProfile,
     createHalfDuplexAudio: createHalfDuplexAudio
   };
 })(window);

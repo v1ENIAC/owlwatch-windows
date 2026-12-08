@@ -104,6 +104,32 @@ public sealed class SecurityAndProtocolTests
     }
 
     [Fact]
+    public void AppSettings_QualityAndFpsLimits_Defaults_And_SanitizeClamping()
+    {
+        var defaults = new AppSettings();
+        Assert.Equal("sd", defaults.DefaultQuality);
+        Assert.False(defaults.FpsLimitUnlocked);
+        Assert.Equal(15, defaults.SdMaxFps);
+        Assert.Equal(20, defaults.HdMaxFps);
+        Assert.Equal(20, defaults.FhdMaxFps);
+
+        var dirty = new AppSettings
+        {
+            DefaultQuality = "4k",
+            FpsLimitUnlocked = true,
+            SdMaxFps = 0,
+            HdMaxFps = 60,
+            FhdMaxFps = -5
+        }.Sanitize();
+
+        Assert.Equal("sd", dirty.DefaultQuality);
+        Assert.True(dirty.FpsLimitUnlocked);
+        Assert.Equal(1, dirty.SdMaxFps);
+        Assert.Equal(30, dirty.HdMaxFps);
+        Assert.Equal(1, dirty.FhdMaxFps);
+    }
+
+    [Fact]
     public void BluetoothMacAddress_Parses_And_Formats_RoundTrip()
     {
         Assert.True(BluetoothInteropService.ParseBluetoothAddress("C4:EF:3D:3E:66:C8", out ulong parsed));

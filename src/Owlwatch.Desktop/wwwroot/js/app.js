@@ -54,6 +54,11 @@
       imageEnhancementDenoise: 40,
       imageEnhancementLowLight: 35,
       imageEnhancementAllQualities: true,
+      fpsLimitUnlocked: false,
+      sdMaxFps: 15,
+      hdMaxFps: 20,
+      fhdMaxFps: 20,
+      defaultQuality: "sd",
       tieneDiagaUnlocked: false
     },
     aboutTapCount: 0,
@@ -212,6 +217,14 @@
     el.valAiDenoise = document.getElementById("val-ai-denoise");
     el.setAiLowLight = document.getElementById("set-ai-lowlight");
     el.valAiLowLight = document.getElementById("val-ai-lowlight");
+    el.setFpsUnlocker = document.getElementById("set-fps-unlocker");
+    el.fpsCapControls = document.getElementById("fps-cap-controls");
+    el.setSdMaxFps = document.getElementById("set-sd-max-fps");
+    el.valSdMaxFps = document.getElementById("val-sd-max-fps");
+    el.setHdMaxFps = document.getElementById("set-hd-max-fps");
+    el.valHdMaxFps = document.getElementById("val-hd-max-fps");
+    el.setFhdMaxFps = document.getElementById("set-fhd-max-fps");
+    el.valFhdMaxFps = document.getElementById("val-fhd-max-fps");
     el.setMicSelect = document.getElementById("set-mic-select");
     el.setSpeakerSelect = document.getElementById("set-speaker-select");
     el.setStartWindows = document.getElementById("set-start-windows");
@@ -330,6 +343,61 @@
     }
   }
 
+  function applyFpsSettingsUI() {
+    var unlocked = state.settings.fpsLimitUnlocked === true;
+    var sdFps = Math.max(1, Math.min(30, Number(state.settings.sdMaxFps ?? 15)));
+    var hdFps = Math.max(1, Math.min(30, Number(state.settings.hdMaxFps ?? 20)));
+    var fhdFps = Math.max(1, Math.min(30, Number(state.settings.fhdMaxFps ?? 20)));
+
+    if (el.setFpsUnlocker) el.setFpsUnlocker.checked = unlocked;
+    if (el.fpsCapControls) el.fpsCapControls.classList.toggle("is-disabled", unlocked);
+    if (el.setSdMaxFps) {
+      el.setSdMaxFps.value = String(sdFps);
+      el.setSdMaxFps.disabled = unlocked;
+    }
+    if (el.valSdMaxFps) el.valSdMaxFps.textContent = sdFps + " FPS";
+    if (el.setHdMaxFps) {
+      el.setHdMaxFps.value = String(hdFps);
+      el.setHdMaxFps.disabled = unlocked;
+    }
+    if (el.valHdMaxFps) el.valHdMaxFps.textContent = hdFps + " FPS";
+    if (el.setFhdMaxFps) {
+      el.setFhdMaxFps.value = String(fhdFps);
+      el.setFhdMaxFps.disabled = unlocked;
+    }
+    if (el.valFhdMaxFps) el.valFhdMaxFps.textContent = fhdFps + " FPS";
+  }
+
+  function resolveBroadcastProfile(presetKey) {
+    var key = String(presetKey || "sd").toLowerCase();
+    var unlocked = state.settings.fpsLimitUnlocked === true;
+    if (key === "fhd") {
+      return {
+        preset: "fhd",
+        width: 1920,
+        height: 1080,
+        fps: unlocked ? 30 : Math.max(1, Math.min(30, Number(state.settings.fhdMaxFps ?? 20))),
+        quality: 0.72
+      };
+    }
+    if (key === "hd") {
+      return {
+        preset: "hd",
+        width: 1280,
+        height: 720,
+        fps: unlocked ? 30 : Math.max(1, Math.min(30, Number(state.settings.hdMaxFps ?? 20))),
+        quality: 0.64
+      };
+    }
+    return {
+      preset: "sd",
+      width: 854,
+      height: 480,
+      fps: unlocked ? 30 : Math.max(1, Math.min(30, Number(state.settings.sdMaxFps ?? 15))),
+      quality: 0.50
+    };
+  }
+
   function applyPinnedBroadcasterSettings() {
     el.bPinLocalLock.checked = Boolean(state.settings.pinLocalSettings);
     if (state.settings.pinLocalSettings && state.settings.pinnedLocalPin) {
@@ -439,6 +507,7 @@
     applyDeviceRole(state.settings.deviceRole);
     applyCustomBackground(state.settings.customBackgroundDataUrl);
     applyEnhancementUI();
+    applyFpsSettingsUI();
     applyPinnedBroadcasterSettings();
     updateTieneDiagaVisibility();
   }
@@ -452,6 +521,7 @@
     }
     applyDeviceRole(state.settings.deviceRole);
     applyEnhancementUI();
+    applyFpsSettingsUI();
     updateTieneDiagaVisibility();
   }
 
@@ -978,10 +1048,16 @@
 
       state.broadcastViewerCount = 0;
       state.broadcastFrameTimes = [];
+      var initialProfile = resolveBroadcastProfile(state.settings.defaultQuality || "sd");
+      var startFps = state.broadcastMode === "bluetooth" && !(state.settings.fpsLimitUnlocked === true)
+        ? Math.min(initialProfile.fps, 5)
+        : initialProfile.fps;
       await media.startOffscreenCapture({
         deviceId: cameraId,
-        fps: state.broadcastMode === "bluetooth" ? 5 : 18,
-        quality: state.broadcastMode === "bluetooth" ? 0.52 : 0.68,
+        width: initialProfile.width,
+        height: initialProfile.height,
+        fps: startFps,
+        quality: initialProfile.quality,
         hasActiveConsumers: function () {
           return state.broadcastMode === "bluetooth" ||
             state.tieneDiaga.paired === true ||
@@ -1113,7 +1189,8 @@
       el.dockFlash.classList.remove("is-active");
       el.dockFlash.setAttribute("aria-pressed", "false");
       el.dockBtQualityLabel.textContent = "SD";
-      el.dockBtQuality.hidden = state.viewerMode !== "bluetooth";
+      el.dockBtQuality.classList.remove("is-active");
+      el.dockBtQuality.hidden = false;
 
       el.hudModeLabel.textContent = modeLabel(state.viewerMode);
       el.hudFps.textContent = "0.0 FPS";
@@ -1538,11 +1615,12 @@
     });
 
     el.dockBtQuality.addEventListener("click", function () {
-      if (state.viewerMode !== "bluetooth") return;
       state.viewerBtQuality = state.viewerBtQuality === "SD" ? "HD" : "SD";
+      var isHd = state.viewerBtQuality === "HD";
       el.dockBtQualityLabel.textContent = state.viewerBtQuality;
-      bridge.send("viewer.command", { type: "quality", preset: state.viewerBtQuality });
-      showToast("Bluetooth kalitesi " + state.viewerBtQuality + " olarak ayarlandı.");
+      el.dockBtQuality.classList.toggle("is-active", isHd);
+      bridge.send("viewer.command", { type: "quality", preset: isHd ? "hd" : "sd" });
+      showToast(isHd ? "Yayın kalitesi: HD" : "Yayın kalitesi: SD (480p)");
     });
 
     el.dockRotate.addEventListener("click", function () {
@@ -1693,6 +1771,26 @@
     el.setAiSharpness.addEventListener("input", handleAiSliderChange);
     el.setAiDenoise.addEventListener("input", handleAiSliderChange);
     el.setAiLowLight.addEventListener("input", handleAiSliderChange);
+
+    // Stream Quality & FPS Caps
+    el.setFpsUnlocker.addEventListener("change", function () {
+      saveSettings({ fpsLimitUnlocked: el.setFpsUnlocker.checked });
+      showToast(el.setFpsUnlocker.checked ? "FPS kısıtlaması kaldırıldı (30 FPS)" : "Özel FPS sınırları aktif");
+    });
+
+    function handleFpsSliderChange() {
+      var sd = Number(el.setSdMaxFps.value) || 15;
+      var hd = Number(el.setHdMaxFps.value) || 20;
+      var fhd = Number(el.setFhdMaxFps.value) || 20;
+      el.valSdMaxFps.textContent = sd + " FPS";
+      el.valHdMaxFps.textContent = hd + " FPS";
+      el.valFhdMaxFps.textContent = fhd + " FPS";
+      saveSettings({ sdMaxFps: sd, hdMaxFps: hd, fhdMaxFps: fhd });
+    }
+
+    el.setSdMaxFps.addEventListener("input", handleFpsSliderChange);
+    el.setHdMaxFps.addEventListener("input", handleFpsSliderChange);
+    el.setFhdMaxFps.addEventListener("input", handleFpsSliderChange);
     el.setMicSelect.addEventListener("change", function () {
       saveSettings({ micDeviceId: el.setMicSelect.value });
     });
@@ -1730,7 +1828,7 @@
           el.otaLatestVer.textContent = "v" + (res.latestVersion || "1.5.1");
           el.otaDownloadRow.hidden = false;
         } else {
-          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.4") + ").";
+          el.otaStatusText.textContent = "Uygulamanız güncel (v" + ((res && res.currentVersion) || "1.7.5") + ").";
         }
       } catch (err) {
         el.otaStatusText.textContent = err.message || "Güncelleme denetimi başarısız.";
@@ -1782,6 +1880,15 @@
       if (!cmd || !cmd.type) return;
       if (cmd.type === "disconnect") {
         stopBroadcast();
+      } else if (cmd.type === "quality" && cmd.preset && media.setCaptureProfile) {
+        media.setCaptureProfile(resolveBroadcastProfile(cmd.preset));
+      }
+    });
+
+    bridge.on("broadcast.quality", function (info) {
+      var preset = typeof info === "string" ? info : (info && (info.preset || info.quality));
+      if (preset && media.setCaptureProfile) {
+        media.setCaptureProfile(resolveBroadcastProfile(preset));
       }
     });
 
