@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:RUNNER_TEMP "Owlwatch installer smoke"
+$root = Join-Path $env:RUNNER_TEMP "Owlwatch installer smoke $([Guid]::NewGuid().ToString('N'))"
 $installDir = Join-Path $root "User's Owlwatch"
 $otherDir = Join-Path $root "Portable Owlwatch"
 $installedExe = Join-Path $installDir 'Owlwatch.exe'
@@ -7,7 +7,6 @@ $oldSetup = Join-Path $root 'old-setup.exe'
 $fixtureExe = Join-Path $root 'lock-holder.exe'
 $portableFixture = $null
 $appFixture = $null
-$mutex = $null
 
 function Invoke-Installer([string] $Executable, [string] $Name, [string[]] $Arguments) {
     $log = Join-Path $root "$Name.log"
@@ -19,19 +18,37 @@ function Invoke-Installer([string] $Executable, [string] $Name, [string[]] $Argu
     }
 }
 
-function Start-LockedImage([string] $Path) {
+function Start-LockedImage([string] $Path, [switch] $Installed) {
     # Use a Windows executable image to hold the same OS file lock, independent of WebView2 or a webcam.
     Copy-Item -LiteralPath $fixtureExe -Destination $Path -Force
-    $process = Start-Process -FilePath $Path -PassThru
+    $process = if ($Installed) {
+        Start-Process -FilePath $Path -ArgumentList 'installed' -PassThru
+    } else {
+        Start-Process -FilePath $Path -PassThru
+    }
     Start-Sleep -Milliseconds 300
     if ($process.HasExited) { throw "Fixture failed to start: $Path" }
+    if ($Installed) {
+        $mutex = [Threading.Mutex]::OpenExisting('Global\OwlwatchDesktopSingleInstanceMutex')
+        $mutex.Dispose()
+    }
     return $process
 }
 
 New-Item -ItemType Directory -Force -Path $root, $otherDir | Out-Null
 try {
     $fixtureSource = Join-Path $root 'lock-holder.cs'
-    'class LockHolder { static void Main() { System.Threading.Thread.Sleep(-1); } }' | Set-Content $fixtureSource
+    @'
+using System.Threading;
+class LockHolder
+{
+    static void Main(string[] args)
+    {
+        using (var mutex = args.Length > 0 ? new Mutex(false, @"Global\OwlwatchDesktopSingleInstanceMutex") : null)
+            Thread.Sleep(-1);
+    }
+}
+'@ | Set-Content $fixtureSource
     $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $csc /nologo /target:winexe "/out:$fixtureExe" $fixtureSource
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows file-lock fixture.' }
@@ -60,8 +77,7 @@ try {
     Invoke-Installer $oldSetup 'install-old' $installArgs
     if (-not (Test-Path $installedExe)) { throw 'Previous release did not install.' }
 
-    $mutex = [Threading.Mutex]::new($false, 'Global\OwlwatchDesktopSingleInstanceMutex')
-    $appFixture = Start-LockedImage $installedExe
+    $appFixture = Start-LockedImage $installedExe -Installed
     $portableFixture = Start-LockedImage (Join-Path $otherDir 'Owlwatch.exe')
     Invoke-Installer $Setup 'upgrade' $installArgs
     if (-not $appFixture.WaitForExit(3000)) { throw 'Upgrade left the installed executable running.' }
@@ -71,7 +87,7 @@ try {
         throw 'Upgrade did not install the new executable.'
     }
 
-    $appFixture = Start-LockedImage $installedExe
+    $appFixture = Start-LockedImage $installedExe -Installed
     $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter 'unins*.exe' | Select-Object -First 1
     if (-not $uninstaller) { throw 'Updated uninstaller missing.' }
     Invoke-Installer $uninstaller.FullName 'uninstall' @()
@@ -90,5 +106,4 @@ finally {
     foreach ($process in @($appFixture, $portableFixture)) {
         if ($process -and -not $process.HasExited) { Stop-Process -InputObject $process -Force }
     }
-    if ($mutex) { $mutex.Dispose() }
 }

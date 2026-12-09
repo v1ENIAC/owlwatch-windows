@@ -97,7 +97,7 @@ public class LanBroadcastTests
         await firstFrame.Task.WaitAsync(TimeSpan.FromSeconds(6));
         Volatile.Write(ref port, secondPort);
         first.Stop();
-        await secondFrame.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await secondFrame.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]

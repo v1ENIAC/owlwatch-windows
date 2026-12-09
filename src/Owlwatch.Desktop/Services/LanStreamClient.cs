@@ -27,6 +27,7 @@ public sealed record ViewerFrameEvent(
 public sealed class LanStreamClient : IDisposable
 {
     private const int ReadTimeoutMs = 8_000;
+    private const int LanReadTimeoutMs = 5_000;
     private static readonly Regex HostPortExtractRegex = new(
         @"([0-9a-zA-Z._-]+:\d{2,5})",
         RegexOptions.Compiled);
@@ -168,7 +169,13 @@ public sealed class LanStreamClient : IDisposable
         {
             try
             {
-                endpoint ??= session.ResolveEndpoint();
+                string? discoveredEndpoint = session.ResolveEndpoint();
+                if (discoveredEndpoint is not null && discoveredEndpoint != endpoint)
+                {
+                    afterSeq = 0;
+                    endpoint = discoveredEndpoint;
+                    session.Endpoint = null;
+                }
                 if (endpoint is null)
                 {
                     if (consecutiveErrors++ == 0)
@@ -178,7 +185,7 @@ public sealed class LanStreamClient : IDisposable
                 }
 
                 using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                reqCts.CancelAfter(ReadTimeoutMs);
+                reqCts.CancelAfter(session.BroadcastId is null ? ReadTimeoutMs : LanReadTimeoutMs);
                 using var req = CreateRequest(HttpMethod.Get, endpoint, $"/frame?afterSeq={afterSeq}&wait=1", session);
                 using HttpResponseMessage resp = await _http.SendAsync(
                     req,

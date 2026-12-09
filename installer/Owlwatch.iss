@@ -145,11 +145,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   StartupCommand: String;
 begin
+  if (CurUninstallStep = usAppMutexCheck) and not CloseInstalledOwlwatch() then
+    RaiseException(ExpandConstant('{cm:OwlwatchCloseFailed}'));
+
   if CurUninstallStep = usUninstall then
   begin
-    if not CloseInstalledOwlwatch() then
-      RaiseException(ExpandConstant('{cm:OwlwatchCloseFailed}'));
-
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
       'OwlwatchDesktop', StartupCommand) and
       (CompareText(StartupCommand, '"' + ExpandConstant('{app}\{#MyAppExeName}') + '"') = 0) then
