@@ -7,6 +7,9 @@ public sealed class LanPeerInfo
     [JsonPropertyName("id")]
     public string Id { get; set; } = "";
 
+    [JsonPropertyName("broadcastId")]
+    public string? BroadcastId { get; set; }
+
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";
 

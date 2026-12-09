@@ -42,6 +42,7 @@
     tieneDiagaUnlocked: false
   };
   var mockTdPaired = false;
+  var mockBroadcastId = "12345";
 
   function loadLocalHistory() {
     try {
@@ -160,7 +161,12 @@
         return { ok: true };
       }
       case "lan.getLocalIp":
-        return { ip: "127.0.0.1", port: 41890 };
+        return { ip: "127.0.0.1", port: 41890, broadcastId: mockBroadcastId };
+      case "lan.renewBroadcastId":
+        mockBroadcastId = String(Number(mockBroadcastId) === 99999 ? 10000 : Number(mockBroadcastId) + 1);
+        return { broadcastId: mockBroadcastId };
+      case "broadcast.start":
+        return { broadcasting: true, broadcastId: p.mode === "lan" ? mockBroadcastId : null };
       case "bt.listPaired":
         return { devices: [] };
       case "bt.openPairingSettings":

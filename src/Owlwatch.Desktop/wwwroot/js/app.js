@@ -5,6 +5,8 @@
   var media = window.OwlMedia;
   var enhancerLib = window.OwlEnhancer;
 
+  var localCameraIdleMs = 60000;
+
   var state = {
     screen: "home",
     broadcastMode: "lan",
@@ -21,7 +23,8 @@
       remote: [],
       bluetooth: []
     },
-    broadcasting: false,
+    activeBroadcast: null,
+    localBroadcastId: "",
     broadcastViewerCount: 0,
     broadcastFrameTimes: [],
     viewerConnected: false,
@@ -136,6 +139,8 @@
     el.bcActiveEndpoint = document.getElementById("bc-active-endpoint");
     el.bcActiveViewers = document.getElementById("bc-active-viewers");
     el.bcActiveFps = document.getElementById("bc-active-fps");
+    el.btnRenewLanId = document.getElementById("btn-renew-lan-id");
+    el.btnRenewActiveLanId = document.getElementById("btn-renew-active-lan-id");
     el.btnStopBroadcast = document.getElementById("btn-stop-broadcast");
 
     // Viewer setup & history panels
@@ -471,7 +476,8 @@
   }
 
   function navigate(target) {
-    if (state.screen === "viewerSetup" && target !== "viewerSetup") {
+    if (state.screen === "viewerSetup" && target !== "viewerSetup" &&
+        !(target === "viewerLive" && state.viewerMode === "lan")) {
       bridge.send("lan.discoverStop", {});
     }
 
@@ -555,17 +561,39 @@
     try {
       var res = await bridge.request("lan.getLocalIp", {});
       state.localIp = (res && res.ip) || "127.0.0.1";
-      var lanPort = el.bLanPort.value || (res && res.port) || 41890;
       var remPort = el.bRemotePort.value || (res && res.port) || 41890;
-      el.bLanIp.textContent = state.localIp + ":" + lanPort;
+      updateLocalBroadcastId(res && res.broadcastId);
       if (state.settings.pinRemoteSettings && state.settings.pinnedRemoteEndpoint) {
         el.bRemoteIp.textContent = state.settings.pinnedRemoteEndpoint;
       } else {
         el.bRemoteIp.textContent = state.localIp + ":" + remPort;
       }
     } catch (_) {
-      el.bLanIp.textContent = "IP alınamadı";
+      if (!state.localBroadcastId) el.bLanIp.textContent = "Kimlik alınamadı";
       el.bRemoteIp.textContent = "IP alınamadı";
+    }
+  }
+
+  function updateLocalBroadcastId(id) {
+    if (!id) return;
+    state.localBroadcastId = id;
+    el.bLanIp.textContent = id;
+    if (state.activeBroadcast && state.activeBroadcast.mode === "lan") {
+      el.bcActiveEndpoint.textContent = "Kimlik " + id + " · Şifre " + state.activeBroadcast.pin;
+    }
+  }
+
+  async function renewLocalBroadcastId() {
+    el.btnRenewLanId.disabled = true;
+    el.btnRenewActiveLanId.disabled = true;
+    try {
+      var result = await bridge.request("lan.renewBroadcastId", {});
+      updateLocalBroadcastId(result.broadcastId);
+    } catch (err) {
+      showToast(err.message || "Yayın kimliği yenilenemedi.");
+    } finally {
+      el.btnRenewLanId.disabled = false;
+      el.btnRenewActiveLanId.disabled = false;
     }
   }
 
@@ -977,7 +1005,7 @@
     if (!state.lanPeers.size) {
       var empty = document.createElement("div");
       empty.className = "peer-empty";
-      empty.textContent = "UDP 41890 üzerinde yayıncı cihaz aranıyor…";
+      empty.textContent = "Yerel ağda yayıncı aranıyor…";
       el.vLanList.appendChild(empty);
       return;
     }
@@ -993,7 +1021,7 @@
       title.textContent = peer.name || peer.hostName || "Owlwatch Yayıncı";
       var sub = document.createElement("span");
       sub.className = "peer-sub mono";
-      sub.textContent = endpoint;
+      sub.textContent = peer.broadcastId ? ("Kimlik " + peer.broadcastId) : endpoint;
       left.appendChild(title);
       left.appendChild(sub);
 
@@ -1005,7 +1033,7 @@
       btn.appendChild(right);
 
       btn.addEventListener("click", function () {
-        el.vLanHost.value = endpoint;
+        el.vLanHost.value = peer.broadcastId || endpoint;
         if (peer.pin) el.vLanPin.value = peer.pin;
         showToast(title.textContent + " seçildi.");
       });
@@ -1014,55 +1042,18 @@
     });
   }
 
-  // Broadcaster Start / Stop
-  async function startBroadcast() {
-    // Bluetooth broadcast can accept any paired device when no specific target is selected
-
-    var pin = state.broadcastMode === "remote"
-      ? (el.bRemotePin.value || "").trim()
-      : (el.bLanPin.value || "").trim();
-
-    if (state.broadcastMode !== "bluetooth" && !pin) {
-      showToast("Lütfen oturum şifresi yazın veya 'Üret' ile oluşturun.");
-      return;
-    }
-
-    var port = state.broadcastMode === "remote"
-      ? (Number(el.bRemotePort.value) || 41890)
-      : (Number(el.bLanPort.value) || 41890);
-    var cameraId = el.cameraSelect.value || "";
-
-    if (state.broadcastMode === "lan") persistLocalPinIfLocked();
-    if (state.broadcastMode === "remote") persistRemotePinIfLocked();
-
-    el.btnStartBroadcast.disabled = true;
+  async function openBroadcastCamera(session) {
+    session.opening = true;
     try {
-      var remoteEp = state.broadcastMode === "remote" ? (el.bRemoteIp.textContent || "").trim() : "";
-      await bridge.request("broadcast.start", {
-        mode: state.broadcastMode,
-        pin: pin,
-        port: port,
-        endpoint: remoteEp,
-        bluetoothDevice: state.selectedBtBroadcast
-      });
-
-      state.broadcastViewerCount = 0;
-      state.broadcastFrameTimes = [];
-      var initialProfile = resolveBroadcastProfile(state.settings.defaultQuality || "sd");
-      var startFps = state.broadcastMode === "bluetooth" && !(state.settings.fpsLimitUnlocked === true)
-        ? Math.min(initialProfile.fps, 5)
-        : initialProfile.fps;
-      await media.startOffscreenCapture({
-        deviceId: cameraId,
-        width: initialProfile.width,
-        height: initialProfile.height,
-        fps: startFps,
-        quality: initialProfile.quality,
-        hasActiveConsumers: function () {
-          return state.broadcastMode === "bluetooth" ||
-            state.tieneDiaga.paired === true ||
-            state.broadcastViewerCount > 0;
-        },
+      var openingPreset = session.preset;
+      var profile = resolveBroadcastProfile(openingPreset);
+      session.cameraOpen = await media.startOffscreenCapture({
+        deviceId: session.cameraId,
+        width: profile.width,
+        height: profile.height,
+        fps: session.mode === "bluetooth" && state.settings.fpsLimitUnlocked !== true
+          ? Math.min(profile.fps, 5) : profile.fps,
+        quality: profile.quality,
         onFrame: function () {
           var now = performance.now();
           state.broadcastFrameTimes.push(now);
@@ -1070,36 +1061,128 @@
             state.broadcastFrameTimes.shift();
           }
           if (state.broadcastFrameTimes.length >= 2) {
-            var span = (state.broadcastFrameTimes[state.broadcastFrameTimes.length - 1] - state.broadcastFrameTimes[0]) / 1000;
+            var span = (now - state.broadcastFrameTimes[0]) / 1000;
             if (span > 0) {
               el.bcActiveFps.textContent = ((state.broadcastFrameTimes.length - 1) / span).toFixed(1) + " FPS";
             }
           }
         }
       });
+      if (session.cameraOpen && state.activeBroadcast === session && openingPreset !== session.preset) {
+        media.setCaptureProfile(resolveBroadcastProfile(session.preset));
+      }
+    } finally {
+      session.opening = false;
+    }
+  }
 
-      state.broadcasting = true;
-      el.bcActiveMode.textContent = modeLabel(state.broadcastMode);
-      el.bcActiveEndpoint.textContent = state.broadcastMode === "bluetooth"
-        ? ((state.selectedBtBroadcast && state.selectedBtBroadcast.name) || "Tüm eşli cihazlara açık")
-        : ((state.localIp || "LAN") + ":" + port + " · PIN " + pin);
-      el.bcActiveViewers.textContent = "0";
-      navigate("broadcastActive");
+  function syncLocalCamera() {
+    var session = state.activeBroadcast;
+    if (!session || session.mode !== "lan") return;
+    if (state.broadcastViewerCount === 0) {
+      clearTimeout(session.retryTimer);
+      session.retryTimer = null;
+      if ((session.cameraOpen || session.opening) && !session.idleTimer) {
+        session.idleTimer = setTimeout(function () {
+          session.idleTimer = null;
+          if (state.activeBroadcast !== session || state.broadcastViewerCount > 0) return;
+          media.stopOffscreenCapture();
+          session.cameraOpen = false;
+          state.broadcastFrameTimes = [];
+          el.bcActiveFps.textContent = "0 FPS";
+        }, localCameraIdleMs);
+      }
+      return;
+    }
+
+    clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+    if (session.cameraOpen || session.opening || session.retryTimer) return;
+    openBroadcastCamera(session).then(function () {
+      if (!session.cameraOpen && state.activeBroadcast === session) syncLocalCamera();
+    }).catch(function (err) {
+      if (state.activeBroadcast !== session || state.broadcastViewerCount === 0) return;
+      if (!session.reportedCameraFailure) showToast(err.message || "Kamera açılamadı, yeniden deneniyor.");
+      session.reportedCameraFailure = true;
+      session.retryTimer = setTimeout(function () {
+        session.retryTimer = null;
+        syncLocalCamera();
+      }, 2500);
+    });
+  }
+
+  function changeBroadcastQuality(preset) {
+    if (!state.activeBroadcast) return;
+    state.activeBroadcast.preset = preset;
+    media.setCaptureProfile(resolveBroadcastProfile(preset));
+  }
+
+  async function startBroadcast() {
+    var mode = state.broadcastMode;
+    var pin = (mode === "remote" ? el.bRemotePin.value : el.bLanPin.value).trim();
+    if (mode !== "bluetooth" && !pin) {
+      showToast("Lütfen yayın şifresini yazın veya 'Üret' ile oluşturun.");
+      return;
+    }
+
+    var port = Number(mode === "remote" ? el.bRemotePort.value : el.bLanPort.value) || 41890;
+    if (mode === "lan") persistLocalPinIfLocked();
+    if (mode === "remote") persistRemotePinIfLocked();
+
+    el.btnStartBroadcast.disabled = true;
+    state.broadcastViewerCount = 0;
+    state.broadcastFrameTimes = [];
+    el.bcActiveFps.textContent = "0 FPS";
+    try {
+      var result = await bridge.request("broadcast.start", {
+        mode: mode,
+        pin: pin,
+        port: port,
+        endpoint: mode === "remote" ? el.bRemoteIp.textContent.trim() : "",
+        bluetoothDevice: state.selectedBtBroadcast
+      });
+      var session = {
+        mode: mode,
+        pin: pin,
+        cameraId: el.cameraSelect.value || "",
+        preset: state.settings.defaultQuality || "sd"
+      };
+      state.activeBroadcast = session;
+      el.bcActiveMode.textContent = modeLabel(mode);
+      el.btnRenewActiveLanId.hidden = mode !== "lan";
+      el.bcActiveViewers.textContent = String(state.broadcastViewerCount);
+      if (mode === "lan") {
+        updateLocalBroadcastId(result.broadcastId || state.localBroadcastId);
+        syncLocalCamera();
+      } else {
+        el.bcActiveEndpoint.textContent = mode === "bluetooth"
+          ? ((state.selectedBtBroadcast && state.selectedBtBroadcast.name) || "Tüm eşli cihazlara açık")
+          : ((state.localIp || "LAN") + ":" + port + " · PIN " + pin);
+        await openBroadcastCamera(session);
+      }
+      if (state.activeBroadcast === session) navigate("broadcastActive");
     } catch (err) {
-      media.stopOffscreenCapture();
+      if (state.activeBroadcast) await endBroadcast();
       showToast(err.message || "Yayın başlatılamadı.");
     } finally {
       el.btnStartBroadcast.disabled = false;
     }
   }
 
-  async function stopBroadcast() {
+  async function endBroadcast() {
+    var session = state.activeBroadcast;
+    state.activeBroadcast = null;
+    if (session) {
+      clearTimeout(session.idleTimer);
+      clearTimeout(session.retryTimer);
+    }
     media.stopOffscreenCapture();
-    state.broadcasting = false;
     state.broadcastViewerCount = 0;
-    try {
-      await bridge.request("broadcast.stop", {});
-    } catch (_) {}
+    try { await bridge.request("broadcast.stop", {}); } catch (_) {}
+  }
+
+  async function stopBroadcast() {
+    await endBroadcast();
     navigate("broadcastSetup");
     showToast("Yayın durduruldu.");
   }
@@ -1132,12 +1215,14 @@
       var lanEndpoint = normalizeEndpoint(el.vLanHost.value);
       var lanPin = (el.vLanPin.value || "").trim();
       if (!lanEndpoint) {
-        showToast("Lütfen yerel ağdaki bir yayıncıyı seçin veya IP:Port girin.");
+        showToast("Lütfen 5 haneli yayın kimliğini girin veya bir yayıncı seçin.");
         return;
       }
-      payload.endpoint = lanEndpoint;
-      payload.ipPort = lanEndpoint;
-      payload.host = lanEndpoint;
+      if (/^[0-9]{5}$/.test(lanEndpoint)) {
+        payload.broadcastId = lanEndpoint;
+      } else {
+        payload.endpoint = lanEndpoint;
+      }
       payload.pin = lanPin;
       historyEntry = {
         id: "lan:" + lanEndpoint,
@@ -1520,8 +1605,10 @@
       }
     });
 
+    el.btnRenewLanId.addEventListener("click", renewLocalBroadcastId);
+    el.btnRenewActiveLanId.addEventListener("click", renewLocalBroadcastId);
     el.btnCopyLan.addEventListener("click", function () {
-      var text = el.bLanIp.textContent + (el.bLanPin.value ? (" (PIN: " + el.bLanPin.value + ")") : "");
+      var text = el.bLanIp.textContent;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
           showToast("Yerel ağ adresi kopyalandı.");
@@ -1961,8 +2048,9 @@
     bridge.on("viewer.frame", handleIncomingViewerFrame);
 
     bridge.on("lan.peerFound", function (peer) {
-      if (!peer || !peer.ip) return;
-      state.lanPeers.set(peer.ip + ":" + (peer.port || 41890), peer);
+      if (!peer || !peer.ip || state.screen !== "viewerSetup" || state.viewerMode !== "lan") return;
+      var key = peer.ip + ":" + (peer.port || 41890);
+      state.lanPeers.set(key, peer);
       renderLanPeers();
     });
 
@@ -1970,6 +2058,7 @@
       var count = typeof info === "number" ? info : (info && typeof info.count === "number" ? info.count : 0);
       state.broadcastViewerCount = count;
       el.bcActiveViewers.textContent = String(count);
+      syncLocalCamera();
     });
 
     bridge.on("broadcast.command", function (cmd) {
@@ -1977,14 +2066,14 @@
       if (cmd.type === "disconnect") {
         stopBroadcast();
       } else if (cmd.type === "quality" && cmd.preset && media.setCaptureProfile) {
-        media.setCaptureProfile(resolveBroadcastProfile(cmd.preset));
+        changeBroadcastQuality(cmd.preset);
       }
     });
 
     bridge.on("broadcast.quality", function (info) {
       var preset = typeof info === "string" ? info : (info && (info.preset || info.quality));
       if (preset && media.setCaptureProfile) {
-        media.setCaptureProfile(resolveBroadcastProfile(preset));
+        changeBroadcastQuality(preset);
       }
     });
 

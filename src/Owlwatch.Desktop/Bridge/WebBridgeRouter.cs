@@ -14,6 +14,7 @@ public interface IWindowBridgeHost
     void ToggleMaximizeWindow();
     void CloseOrHideWindow();
     void ShutdownForUpdate();
+    void SetBroadcastWakeRequired(bool required);
     string? PickBackgroundImageFile();
     void PostJsonToWeb(string json);
 }
@@ -39,6 +40,7 @@ public sealed class WebBridgeRouter : IDisposable
     private readonly TieneDiagaRelayService _relayService;
     private readonly GitHubOtaService _otaService;
     private readonly SemaphoreSlim _relayPushGate = new(2, 2);
+    private readonly object _broadcastLock = new();
 
     private volatile string _activeBroadcastMode = "";
     private volatile bool _isBroadcasting;
@@ -78,7 +80,7 @@ public sealed class WebBridgeRouter : IDisposable
         };
         _lanStreamClient.FrameReceived += frame => PushViewerFrame(frame);
         _lanStreamClient.ErrorOccurred += msg =>
-            PushEvent("app.toast", new { level = "error", message = msg });
+            PushEvent("viewer.error", new { error = msg });
 
         _btTransport.FrameReceived += frame => PushViewerFrame(frame);
         _btTransport.CommandReceived += (cmdType, rawPayload) =>
@@ -201,6 +203,7 @@ public sealed class WebBridgeRouter : IDisposable
                 AppSettings incoming = payload.HasValue
                     ? JsonSerializer.Deserialize<AppSettings>(payload.Value.GetRawText(), JsonOptions) ?? new AppSettings()
                     : new AppSettings();
+                incoming.LocalBroadcastId = existing.LocalBroadcastId;
 
                 if (!HasProperty(payload, "customBackgroundPath") && !string.IsNullOrWhiteSpace(existing.CustomBackgroundPath))
                 {
@@ -393,10 +396,14 @@ public sealed class WebBridgeRouter : IDisposable
 
             case "lan.getLocalIp":
             {
+                string broadcastId = GetLocalBroadcastId(renew: false);
                 AppSettings s = _settingsService.Get();
                 string ip = LanDiscoveryService.GetPrimaryLocalIpv4();
-                return new { ip, port = s.LanPort, endpoint = $"{ip}:{s.LanPort}" };
+                return new { ip, port = s.LanPort, endpoint = $"{ip}:{s.LanPort}", broadcastId };
             }
+
+            case "lan.renewBroadcastId":
+                return new { broadcastId = GetLocalBroadcastId(renew: true) };
 
             case "lan.refreshRemoteEndpoint":
             {
@@ -412,7 +419,7 @@ public sealed class WebBridgeRouter : IDisposable
             }
 
             case "broadcast.start":
-                return HandleBroadcastStart(payload);
+                lock (_broadcastLock) return HandleBroadcastStart(payload);
 
             case "broadcast.stop":
                 StopBroadcastInternal();
@@ -459,12 +466,19 @@ public sealed class WebBridgeRouter : IDisposable
                 string savedPath = await _otaService.DownloadAndVerifyAsync(downloadUrl, sha256, assetName).ConfigureAwait(false);
                 if (launch)
                 {
-                    Process.Start(new ProcessStartInfo
+                    var installer = new ProcessStartInfo
                     {
                         FileName = savedPath,
                         UseShellExecute = true
-                    });
-                    _ = Task.Delay(400).ContinueWith(_ => _host.ShutdownForUpdate());
+                    };
+                    if (GitHubOtaService.ResolveSafeUpdateFileName(assetName, downloadUrl)
+                        .Equals(GitHubOtaService.PreferredInstallerAssetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        installer.ArgumentList.Add($"/OWLUPDATEPID={Environment.ProcessId}");
+                    }
+                    using Process process = Process.Start(installer)
+                        ?? throw new InvalidOperationException("Güncelleme kurucusu başlatılamadı.");
+                    _host.ShutdownForUpdate();
                 }
                 return new
                 {
@@ -535,6 +549,7 @@ public sealed class WebBridgeRouter : IDisposable
         {
             _btTransport.StartServer();
             _isBroadcasting = true;
+            _host.SetBroadcastWakeRequired(true);
             return new
             {
                 broadcasting = true,
@@ -543,15 +558,12 @@ public sealed class WebBridgeRouter : IDisposable
             };
         }
 
+        string? broadcastId = null;
         if (mode is "local" or "lan")
         {
-            string validPin = PinValidator.RequireValidPin(pin);
-            _lanStreamServer.Start(requestedPort, validPin);
-            _lanDiscoveryService.StartAdvertising(
-                Environment.MachineName,
-                $"Owlwatch Desktop ({Environment.MachineName})",
-                requestedPort,
-                settings.LanPort);
+            broadcastId = GetLocalBroadcastId(renew: false);
+            _lanStreamServer.Start(requestedPort, pin, broadcastId);
+            AdvertiseLocalBroadcast(broadcastId, requestedPort, settings.LanPort);
         }
         else if (mode == "remote")
         {
@@ -562,14 +574,42 @@ public sealed class WebBridgeRouter : IDisposable
         }
 
         _isBroadcasting = true;
+        _host.SetBroadcastWakeRequired(true);
         string localIp = LanDiscoveryService.GetPrimaryLocalIpv4();
         return new
         {
             broadcasting = true,
             mode,
             port = requestedPort,
+            broadcastId,
             endpoint = $"{localIp}:{requestedPort}"
         };
+    }
+
+    private string GetLocalBroadcastId(bool renew)
+    {
+        lock (_broadcastLock)
+        {
+            AppSettings settings = _settingsService.Get();
+            if (!renew && LanBroadcastIdentity.IsValidId(settings.LocalBroadcastId))
+                return settings.LocalBroadcastId;
+
+            string id = LanBroadcastIdentity.NewId(settings.LocalBroadcastId);
+            settings.LocalBroadcastId = id;
+            _settingsService.Save(settings);
+            if (renew && _isBroadcasting && _activeBroadcastMode is ("local" or "lan"))
+            {
+                _lanStreamServer.SetBroadcastId(id);
+                AdvertiseLocalBroadcast(id, _lanStreamServer.ListeningPort, settings.LanPort);
+            }
+            return id;
+        }
+    }
+
+    private void AdvertiseLocalBroadcast(string id, int port, int discoveryPort)
+    {
+        _lanDiscoveryService.StartAdvertising(
+            LanBroadcastIdentity.ServiceName(id), $"Owlwatch Desktop ({Environment.MachineName})", port, discoveryPort);
     }
 
     private static int ResolveRequestedPort(JsonElement? payload, int fallbackPort)
@@ -710,10 +750,19 @@ public sealed class WebBridgeRouter : IDisposable
         _btTransport.DisconnectViewer();
         string endpoint = ReadFirstString(payload, ["endpoint", "ipPort", "host"]);
         string pin = ReadString(payload, "pin");
+        string broadcastId = ReadString(payload, "broadcastId");
         int defaultPort = _settingsService.Get().LanPort;
 
-        _lanStreamClient.Connect(endpoint, defaultPort, pin);
-        return new { connected = true, mode, endpoint };
+        if (mode is ("local" or "lan") && !string.IsNullOrEmpty(broadcastId))
+        {
+            _lanDiscoveryService.StartListening(defaultPort);
+            _lanStreamClient.ConnectById(broadcastId, pin, () => _lanDiscoveryService.FindEndpoint(broadcastId));
+        }
+        else
+        {
+            _lanStreamClient.Connect(endpoint, defaultPort, pin);
+        }
+        return new { connected = true, mode, endpoint, broadcastId };
     }
 
     private async Task<object> HandleViewerCommandAsync(JsonElement? payload)
@@ -750,11 +799,15 @@ public sealed class WebBridgeRouter : IDisposable
 
     private void StopBroadcastInternal()
     {
-        _isBroadcasting = false;
-        _activeBroadcastMode = "";
-        _lanDiscoveryService.StopAdvertising();
-        _lanStreamServer.Stop();
-        _btTransport.StopServer();
+        lock (_broadcastLock)
+        {
+            _isBroadcasting = false;
+            _activeBroadcastMode = "";
+            _host.SetBroadcastWakeRequired(false);
+            _lanDiscoveryService.StopAdvertising();
+            _lanStreamServer.Stop();
+            _btTransport.StopServer();
+        }
     }
 
     private void SendResponse(string requestId, bool ok, object? data, string? error)

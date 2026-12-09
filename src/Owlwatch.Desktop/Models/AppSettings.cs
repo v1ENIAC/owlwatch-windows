@@ -105,6 +105,9 @@ public sealed class AppSettings
     [JsonPropertyName("lanPort")]
     public int LanPort { get; set; } = 41890;
 
+    [JsonPropertyName("localBroadcastId")]
+    public string LocalBroadcastId { get; set; } = "";
+
     [JsonPropertyName("tieneDiagaOrigin")]
     public string TieneDiagaOrigin { get; set; } = "https://projecttienediagadv.net.tr";
 
@@ -197,6 +200,7 @@ public sealed class AppSettings
             HardwareAcceleration = HardwareAcceleration,
             AutoCheckUpdates = AutoCheckUpdates,
             LanPort = port,
+            LocalBroadcastId = LocalBroadcastId ?? "",
             TieneDiagaOrigin = origin,
             PinLocalSettings = PinLocalSettings,
             PinnedLocalPin = (PinnedLocalPin ?? "").Trim(),

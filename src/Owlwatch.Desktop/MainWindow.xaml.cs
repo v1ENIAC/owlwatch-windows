@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
@@ -146,12 +147,16 @@ public partial class MainWindow : System.Windows.Window, IWindowBridgeHost
             e.Cancel = true;
             Hide();
             _trayService.ShowBalloon("Owlwatch Desktop", "Uygulama sistem tepsisinde çalışmaya devam ediyor.");
-            return;
         }
+    }
 
-        _bridgeRouter.Dispose();
-        _trayService.Dispose();
-        System.Windows.Application.Current.Shutdown();
+    protected override void OnClosed(EventArgs e)
+    {
+        _webViewReady = false;
+        try { _bridgeRouter.Dispose(); } catch (Exception ex) { App.LogCrash(nameof(OnClosed), ex); }
+        try { _trayService.Dispose(); } catch (Exception ex) { App.LogCrash(nameof(OnClosed), ex); }
+        try { WebView.Dispose(); } catch (Exception ex) { App.LogCrash(nameof(OnClosed), ex); }
+        base.OnClosed(e);
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
@@ -185,14 +190,21 @@ public partial class MainWindow : System.Windows.Window, IWindowBridgeHost
 
     public void ShutdownForUpdate()
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            _forceExit = true;
-            try { _bridgeRouter.Dispose(); } catch { }
-            try { _trayService.Dispose(); } catch { }
-            System.Windows.Application.Current.Shutdown();
-        });
+        Dispatcher.BeginInvoke(ForceShutdown);
     }
+
+    public void SetBroadcastWakeRequired(bool required)
+    {
+        const uint Continuous = 0x80000000;
+        const uint SystemRequired = 0x00000001;
+        void Apply() => SetThreadExecutionState(required ? Continuous | SystemRequired : Continuous);
+
+        if (Dispatcher.CheckAccess()) Apply();
+        else Dispatcher.BeginInvoke(Apply);
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
 
     public void DragMoveWindow()
     {

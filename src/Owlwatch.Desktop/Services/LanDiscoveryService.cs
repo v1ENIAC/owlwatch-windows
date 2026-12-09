@@ -30,6 +30,7 @@ public sealed class LanDiscoveryService : IDisposable
     private CancellationTokenSource? _advertiseCts;
     private readonly List<UdpClient> _listenerClients = [];
     private readonly List<UdpClient> _advertiserClients = [];
+    private readonly Dictionary<string, LanPeerInfo> _identifiedPeers = new(StringComparer.Ordinal);
 
     public event Action<LanPeerInfo>? PeerFound;
 
@@ -173,6 +174,7 @@ public sealed class LanDiscoveryService : IDisposable
         return new LanPeerInfo
         {
             Id = $"android-{senderIp}-{port}",
+            BroadcastId = LanBroadcastIdentity.IdFromServiceName(name),
             Name = string.IsNullOrWhiteSpace(name) ? $"Owlwatch ({senderIp})" : name,
             Ip = senderIp,
             Port = port,
@@ -208,6 +210,7 @@ public sealed class LanDiscoveryService : IDisposable
             return new LanPeerInfo
             {
                 Id = packet.Id.Trim(),
+                BroadcastId = LanBroadcastIdentity.IdFromServiceName(packet.Id.Trim()),
                 Name = string.IsNullOrWhiteSpace(packet.Name) ? $"Owlwatch ({senderIp})" : packet.Name.Trim(),
                 Ip = senderIp,
                 Port = packet.Port,
@@ -223,39 +226,42 @@ public sealed class LanDiscoveryService : IDisposable
 
     public void StartListening(int udpPort = DefaultStreamPort)
     {
-        StopListening();
         var cts = new CancellationTokenSource();
+        CancellationToken ct = cts.Token;
         lock (_sync)
         {
+            if (_listenCts is not null)
+            {
+                cts.Dispose();
+                return;
+            }
             _listenCts = cts;
         }
-
         int jsonPort = udpPort is >= 1024 and <= 65535 ? udpPort : DefaultStreamPort;
 
-        // 1. Android discovery port (UDP 41891): listen for OWLWATCH_HERE_V1 replies & actively probe every 2000ms.
-        _ = Task.Run(() => RunAndroidDiscoveryListenerAndProberAsync(cts.Token), cts.Token);
+        _ = Task.Run(() => RunAndroidDiscoveryListenerAndProberAsync(ct), ct);
 
         // 2. Windows JSON discovery port (UDP 41890 or configured LanPort, if distinct from 41891).
         if (jsonPort != AndroidDiscoveryPort)
         {
-            _ = Task.Run(() => RunPassiveListenerAsync(jsonPort, cts.Token), cts.Token);
+            _ = Task.Run(() => RunPassiveListenerAsync(jsonPort, ct), ct);
         }
     }
 
     private async Task RunAndroidDiscoveryListenerAndProberAsync(CancellationToken ct)
     {
-        UdpClient? client = null;
         try
         {
-            client = CreateReusableUdpClient(AndroidDiscoveryPort);
+            using var client = new UdpClient(0) { EnableBroadcast = true };
             lock (_sync)
             {
+                if (ct.IsCancellationRequested) return;
                 _listenerClients.Add(client);
             }
 
             byte[] probeBytes = Encoding.UTF8.GetBytes(AndroidProbePayload);
 
-            // Periodic probe loop on the same bound socket so unicast replies return to port 41891.
+            // Unicast replies return to this viewer's ephemeral port.
             _ = Task.Run(async () =>
             {
                 while (!ct.IsCancellationRequested)
@@ -287,7 +293,7 @@ public sealed class LanDiscoveryService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 UdpReceiveResult result = await client.ReceiveAsync(ct).ConfigureAwait(false);
-                HandleIncomingDatagram(result);
+                HandleIncomingDatagram(result, ct);
             }
         }
         catch (OperationCanceledException)
@@ -304,16 +310,17 @@ public sealed class LanDiscoveryService : IDisposable
     {
         try
         {
-            UdpClient client = CreateReusableUdpClient(port);
+            using UdpClient client = CreateReusableUdpClient(port);
             lock (_sync)
             {
+                if (ct.IsCancellationRequested) return;
                 _listenerClients.Add(client);
             }
 
             while (!ct.IsCancellationRequested)
             {
                 UdpReceiveResult result = await client.ReceiveAsync(ct).ConfigureAwait(false);
-                HandleIncomingDatagram(result);
+                HandleIncomingDatagram(result, ct);
             }
         }
         catch (OperationCanceledException)
@@ -326,7 +333,7 @@ public sealed class LanDiscoveryService : IDisposable
         }
     }
 
-    private void HandleIncomingDatagram(UdpReceiveResult result)
+    private void HandleIncomingDatagram(UdpReceiveResult result, CancellationToken ct)
     {
         string senderIp = result.RemoteEndPoint.Address.ToString();
         LanPeerInfo? peer = TryParseAnnouncement(
@@ -335,7 +342,31 @@ public sealed class LanDiscoveryService : IDisposable
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (peer is not null)
         {
+            lock (_sync)
+            {
+                if (ct.IsCancellationRequested) return;
+                if (peer.BroadcastId is string id)
+                {
+                    long cutoff = peer.LastSeenMs - 15_000;
+                    foreach (string expired in _identifiedPeers.Where(p => p.Value.LastSeenMs < cutoff).Select(p => p.Key).ToArray())
+                    {
+                        _identifiedPeers.Remove(expired);
+                    }
+                    _identifiedPeers[id] = peer;
+                }
+            }
             PeerFound?.Invoke(peer);
+        }
+    }
+
+    public string? FindEndpoint(string broadcastId)
+    {
+        lock (_sync)
+        {
+            if (!_identifiedPeers.TryGetValue(broadcastId, out LanPeerInfo? peer) ||
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - peer.LastSeenMs > 15_000)
+                return null;
+            return $"{peer.Ip}:{peer.Port}";
         }
     }
 
@@ -346,6 +377,7 @@ public sealed class LanDiscoveryService : IDisposable
             _listenCts?.Cancel();
             _listenCts?.Dispose();
             _listenCts = null;
+            _identifiedPeers.Clear();
 
             foreach (UdpClient client in _listenerClients)
             {
@@ -360,6 +392,7 @@ public sealed class LanDiscoveryService : IDisposable
     {
         StopAdvertising();
         var cts = new CancellationTokenSource();
+        CancellationToken ct = cts.Token;
         lock (_sync)
         {
             _advertiseCts = cts;
@@ -367,13 +400,14 @@ public sealed class LanDiscoveryService : IDisposable
 
         int jsonPort = udpPort is >= 1024 and <= 65535 ? udpPort : DefaultStreamPort;
         byte[] jsonPayload = SerializeAnnouncement(deviceId, deviceName, streamPort);
-        byte[] androidReplyPayload = SerializeAndroidAnnounce(deviceName, streamPort);
+        byte[] androidReplyPayload = SerializeAndroidAnnounce(
+            LanBroadcastIdentity.IdFromServiceName(deviceId) is not null ? deviceId : deviceName, streamPort);
 
         // 1. Periodic Windows JSON broadcast on UDP 41890 (or configured LanPort).
         _ = Task.Run(async () =>
         {
             using var sender = new UdpClient { EnableBroadcast = true };
-            while (!cts.IsCancellationRequested)
+            while (!ct.IsCancellationRequested)
             {
                 foreach (IPAddress bcast in GetBroadcastAddresses())
                 {
@@ -390,29 +424,30 @@ public sealed class LanDiscoveryService : IDisposable
 
                 try
                 {
-                    await Task.Delay(2000, cts.Token).ConfigureAwait(false);
+                    await Task.Delay(2000, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
             }
-        }, cts.Token);
+        }, ct);
 
         // 2. Android probe responder on UDP 41891: reply with OWLWATCH_HERE_V1|<name>|<streamPort>|Kapalı Ağ FHD.
         _ = Task.Run(async () =>
         {
             try
             {
-                UdpClient responder = CreateReusableUdpClient(AndroidDiscoveryPort);
+                using UdpClient responder = CreateReusableUdpClient(AndroidDiscoveryPort);
                 lock (_sync)
                 {
+                    if (ct.IsCancellationRequested) return;
                     _advertiserClients.Add(responder);
                 }
 
-                while (!cts.IsCancellationRequested)
+                while (!ct.IsCancellationRequested)
                 {
-                    UdpReceiveResult result = await responder.ReceiveAsync(cts.Token).ConfigureAwait(false);
+                    UdpReceiveResult result = await responder.ReceiveAsync(ct).ConfigureAwait(false);
                     string incoming = Encoding.UTF8.GetString(result.Buffer).Trim();
                     if (string.Equals(incoming, AndroidProbePayload, StringComparison.Ordinal))
                     {
@@ -436,7 +471,7 @@ public sealed class LanDiscoveryService : IDisposable
             {
                 // Ignore transient socket errors.
             }
-        }, cts.Token);
+        }, ct);
     }
 
     public void StopAdvertising()

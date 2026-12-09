@@ -152,9 +152,9 @@
             <div class="mode-pane" id="b-pane-lan">
               <div class="form-row">
                 <div class="form-group">
-                  <label for="broadcast-lan-pin">Oturum PIN Kodu</label>
+                  <label for="broadcast-lan-pin">Yayın Şifresi</label>
                   <div class="input-with-btn">
-                    <input type="text" id="broadcast-lan-pin" class="input-field mono" maxlength="8" value="" placeholder="Şifre yaz" autocomplete="off">
+                    <input type="text" id="broadcast-lan-pin" class="input-field mono" maxlength="64" value="" placeholder="Şifre yaz" autocomplete="off">
                     <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-lan-pin">Üret</button>
                   </div>
                 </div>
@@ -172,9 +172,10 @@
 
               <div class="endpoint-box">
                 <div>
-                  <span class="endpoint-label">Yerel Ağ Adresi (Kapalı Devre LAN)</span>
+                  <span class="endpoint-label">5 Haneli Yayın Kimliği</span>
                   <strong class="endpoint-value mono" id="broadcast-lan-ip">Tespit ediliyor…</strong>
                 </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-renew-lan-id">Yenile</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-lan">Kopyala</button>
               </div>
             </div>
@@ -288,8 +289,9 @@
               <strong id="bc-active-mode">Kapalı Devre</strong>
             </div>
             <div class="metric-cell">
-              <span class="metric-label">Adres / PIN</span>
+              <span class="metric-label">Bağlantı</span>
               <strong class="mono" id="bc-active-endpoint">--</strong>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-renew-active-lan-id" hidden>Kimliği Yenile</button>
             </div>
             <div class="metric-cell">
               <span class="metric-label">Bağlı İzleyici</span>
@@ -342,12 +344,12 @@
             <div class="setup-card">
               <h3>Kapalı Devre Bağlantı</h3>
               <div class="form-group">
-                <label for="viewer-lan-host">Seçili Yerel IP:Port</label>
-                <input type="text" id="viewer-lan-host" class="input-field mono" value="" placeholder="IP:Port gir" autocomplete="off">
+                <label for="viewer-lan-host">Yayın Kimliği veya IP:Port</label>
+                <input type="text" id="viewer-lan-host" class="input-field mono" value="" placeholder="5 haneli kimliği gir" autocomplete="off">
               </div>
               <div class="form-group">
-                <label for="viewer-lan-pin">Oturum PIN Kodu</label>
-                <input type="text" id="viewer-lan-pin" class="input-field mono" maxlength="8" value="" placeholder="Şifreyi gir" autocomplete="off">
+                <label for="viewer-lan-pin">Yayın Şifresi</label>
+                <input type="text" id="viewer-lan-pin" class="input-field mono" maxlength="64" value="" placeholder="Şifreyi gir" autocomplete="off">
               </div>
               <div class="setup-actions">
                 <button type="button" class="btn btn-green btn-lg btn-block" id="btn-viewer-connect-lan">Bağlan</button>

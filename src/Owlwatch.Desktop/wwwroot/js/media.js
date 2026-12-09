@@ -12,6 +12,7 @@
   var targetMaxWidth = 854;
   var targetMaxHeight = 480;
   var capturing = false;
+  var captureGeneration = 0;
 
   async function enumerateDevices() {
     var result = { cameras: [], microphones: [], speakers: [] };
@@ -44,6 +45,7 @@
 
   async function startOffscreenCapture(options) {
     stopOffscreenCapture();
+    var generation = captureGeneration;
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       throw new Error("Bu ortamda kamera erişimi desteklenmiyor.");
@@ -64,17 +66,29 @@
       videoConstraints.deviceId = { exact: opts.deviceId };
     }
 
-    activeStream = await navigator.mediaDevices.getUserMedia({
+    var stream = await navigator.mediaDevices.getUserMedia({
       video: videoConstraints,
       audio: false
     });
+    if (generation !== captureGeneration) {
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      return false;
+    }
+    activeStream = stream;
 
     // Strictly offscreen — NEVER attached to DOM (zero preview on #000000 screen)
     offscreenVideo = document.createElement("video");
     offscreenVideo.muted = true;
     offscreenVideo.playsInline = true;
     offscreenVideo.srcObject = activeStream;
-    await offscreenVideo.play();
+    try {
+      await offscreenVideo.play();
+    } catch (err) {
+      if (generation !== captureGeneration) return false;
+      stopOffscreenCapture();
+      throw err;
+    }
+    if (generation !== captureGeneration) return false;
 
     offscreenCanvas = document.createElement("canvas");
     offscreenCtx = offscreenCanvas.getContext("2d", { alpha: false });
@@ -130,15 +144,16 @@
       }
 
       if (capturing) {
-        var idle = typeof opts.hasActiveConsumers === "function" && !opts.hasActiveConsumers();
-        captureTimer = setTimeout(tickCapture, idle ? 1000 : targetIntervalMs);
+        captureTimer = setTimeout(tickCapture, targetIntervalMs);
       }
     }
 
     captureTimer = setTimeout(tickCapture, 80);
+    return true;
   }
 
   function stopOffscreenCapture() {
+    captureGeneration += 1;
     capturing = false;
     if (captureTimer) {
       clearTimeout(captureTimer);

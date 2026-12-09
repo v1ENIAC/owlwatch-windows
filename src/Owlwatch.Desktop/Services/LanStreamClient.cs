@@ -32,11 +32,18 @@ public sealed class LanStreamClient : IDisposable
         RegexOptions.Compiled);
     private static readonly byte[] WakeProbeBytes = Encoding.UTF8.GetBytes(LanDiscoveryService.AndroidProbePayload);
 
+    private sealed class ViewerSession(Func<string?> resolveEndpoint, string pin, string? broadcastId)
+    {
+        public readonly Func<string?> ResolveEndpoint = resolveEndpoint;
+        public readonly string Pin = pin;
+        public readonly string? BroadcastId = broadcastId;
+        public readonly string ViewerId = Guid.NewGuid().ToString("N");
+        public readonly CancellationTokenSource Cancellation = new();
+        public volatile string? Endpoint;
+    }
+
     private readonly HttpClient _http;
-    private CancellationTokenSource? _cts;
-    private string? _baseUrl;
-    private string? _pin;
-    private string? _viewerId;
+    private ViewerSession? _session;
 
     public event Action<ViewerFrameEvent>? FrameReceived;
     public event Action<string>? ErrorOccurred;
@@ -62,129 +69,144 @@ public sealed class LanStreamClient : IDisposable
 
     public void Connect(string ipOrHostPort, int defaultPort, string pin)
     {
-        Disconnect(sendDisconnectCommand: true);
         string validPin = PinValidator.RequireValidPin(pin);
         string endpoint = NormalizeEndpoint(ipOrHostPort, defaultPort);
-        string viewerId = Guid.NewGuid().ToString("N");
+        StartSession(new ViewerSession(() => endpoint, validPin, null));
+    }
 
-        _baseUrl = $"http://{endpoint}";
-        _pin = validPin;
-        _viewerId = viewerId;
-        _cts = new CancellationTokenSource();
-        CancellationToken ct = _cts.Token;
+    public void ConnectById(string broadcastId, string password, Func<string?> resolveEndpoint)
+    {
+        if (!LanBroadcastIdentity.IsValidId(broadcastId))
+            throw new ArgumentException("Yayın kimliği 5 haneli olmalıdır.");
+        StartSession(new ViewerSession(resolveEndpoint, LanBroadcastIdentity.RequirePassword(password), broadcastId));
+    }
 
-        _ = Task.Run(() => PollLoopAsync(_baseUrl, endpoint, validPin, viewerId, ct), ct);
+    private void StartSession(ViewerSession session)
+    {
+        CancellationToken ct = session.Cancellation.Token;
+        var previous = Interlocked.Exchange(ref _session, session);
+        if (previous is not null) StopSession(previous, sendDisconnectCommand: true);
+        _ = Task.Run(() => PollLoopAsync(session, ct), ct);
     }
 
     public async Task SendCommandAsync(object commandPayload, CancellationToken ct = default)
     {
-        string? baseUrl = _baseUrl;
-        string? pin = _pin;
-        string? viewerId = _viewerId;
-
-        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(pin))
-        {
+        ViewerSession? session = Volatile.Read(ref _session);
+        if (session?.Endpoint is not string endpoint)
             throw new InvalidOperationException("Aktif LAN izleme bağlantısı yok.");
-        }
 
-        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        reqCts.CancelAfter(ReadTimeoutMs);
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/command")
-        {
-            Version = HttpVersion.Version11
-        };
-        req.Headers.ConnectionClose = false;
-        req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
-        if (!string.IsNullOrEmpty(viewerId))
-        {
-            req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
-        }
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ReadTimeoutMs);
+        using var req = CreateRequest(HttpMethod.Post, endpoint, "/command", session);
         req.Content = new StringContent(JsonSerializer.Serialize(commandPayload), Encoding.UTF8, "application/json");
-        using HttpResponseMessage resp = await _http.SendAsync(req, reqCts.Token).ConfigureAwait(false);
+        using HttpResponseMessage resp = await _http.SendAsync(req, timeout.Token).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
     }
 
     public void Disconnect(bool sendDisconnectCommand = true)
     {
-        string? prevUrl = _baseUrl;
-        string? prevPin = _pin;
-        string? prevViewerId = _viewerId;
+        var session = Interlocked.Exchange(ref _session, null);
+        if (session is not null) StopSession(session, sendDisconnectCommand);
+    }
 
-        try { _cts?.Cancel(); } catch { }
-        _cts?.Dispose();
-        _cts = null;
-        _baseUrl = null;
-        _pin = null;
-        _viewerId = null;
+    private void StopSession(ViewerSession session, bool sendDisconnectCommand)
+    {
+        string? endpoint = session.Endpoint;
+        session.Cancellation.Cancel();
+        session.Cancellation.Dispose();
 
-        if (sendDisconnectCommand && !string.IsNullOrEmpty(prevUrl) && !string.IsNullOrEmpty(prevPin))
+        if (sendDisconnectCommand && endpoint is not null)
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    using var quickCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
-                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{prevUrl}/command")
-                    {
-                        Version = HttpVersion.Version11
-                    };
-                    req.Headers.ConnectionClose = false;
-                    req.Headers.TryAddWithoutValidation("X-Owl-Pin", prevPin);
-                    if (!string.IsNullOrEmpty(prevViewerId))
-                    {
-                        req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", prevViewerId);
-                    }
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                    using var req = CreateRequest(HttpMethod.Post, endpoint, "/command", session);
                     req.Content = new StringContent("{\"type\":\"disconnect\"}", Encoding.UTF8, "application/json");
-                    using HttpResponseMessage _ = await _http.SendAsync(req, quickCts.Token).ConfigureAwait(false);
+                    using HttpResponseMessage response = await _http.SendAsync(req, timeout.Token).ConfigureAwait(false);
                 }
-                catch
-                {
-                    // Best-effort disconnect notification; ignore network errors on teardown.
-                }
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
             });
         }
     }
 
-    private async Task PollLoopAsync(string baseUrl, string endpoint, string pin, string viewerId, CancellationToken ct)
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string endpoint, string path, ViewerSession session)
+    {
+        var request = new HttpRequestMessage(method, $"http://{endpoint}{path}") { Version = HttpVersion.Version11 };
+        if (session.BroadcastId is string id)
+        {
+            request.Headers.TryAddWithoutValidation(LanBroadcastIdentity.IdHeader, id);
+            request.Headers.TryAddWithoutValidation(LanBroadcastIdentity.PasswordHeader, LanBroadcastIdentity.EncodePassword(session.Pin));
+        }
+        else
+        {
+            request.Headers.TryAddWithoutValidation("X-Owl-Pin", session.Pin);
+        }
+        request.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", session.ViewerId);
+        return request;
+    }
+
+    private void FailSession(ViewerSession session, string message)
+    {
+        if (Interlocked.CompareExchange(ref _session, null, session) != session) return;
+        StopSession(session, sendDisconnectCommand: false);
+        ErrorOccurred?.Invoke(message);
+    }
+
+    private async Task PollLoopAsync(ViewerSession session, CancellationToken ct)
     {
         long afterSeq = 0;
         int consecutiveErrors = 0;
         bool hadFrame = false;
         var frameTimes = new Queue<long>();
-        string wakeHost = Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? parsedUri) ? parsedUri.Host : "";
+        string? endpoint = null;
 
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                endpoint ??= session.ResolveEndpoint();
+                if (endpoint is null)
+                {
+                    if (consecutiveErrors++ == 0)
+                        ErrorOccurred?.Invoke($"Yerel ağda {session.BroadcastId} kimlikli yayın aranıyor…");
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                    continue;
+                }
+
                 using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 reqCts.CancelAfter(ReadTimeoutMs);
-
-                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/frame?afterSeq={afterSeq}&wait=1")
-                {
-                    Version = HttpVersion.Version11
-                };
-                req.Headers.ConnectionClose = false;
-                req.Headers.TryAddWithoutValidation("X-Owl-Pin", pin);
-                req.Headers.TryAddWithoutValidation("X-Owl-Viewer-Id", viewerId);
-
+                using var req = CreateRequest(HttpMethod.Get, endpoint, $"/frame?afterSeq={afterSeq}&wait=1", session);
                 using HttpResponseMessage resp = await _http.SendAsync(
                     req,
                     HttpCompletionOption.ResponseContentRead,
                     reqCts.Token).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) return;
+                session.Endpoint = endpoint;
 
                 if (resp.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    ErrorOccurred?.Invoke("PIN kodu hatalı veya reddedildi.");
-                    Disconnect(sendDisconnectCommand: false);
+                    FailSession(session, "Yayın şifresi hatalı veya reddedildi.");
                     return;
                 }
-
+                if (resp.StatusCode == HttpStatusCode.Conflict && session.BroadcastId is not null)
+                {
+                    string? updatedEndpoint = session.ResolveEndpoint();
+                    if (updatedEndpoint is not null && updatedEndpoint != endpoint)
+                    {
+                        afterSeq = 0;
+                        endpoint = updatedEndpoint;
+                        continue;
+                    }
+                    FailSession(session, "Yayın kimliği değişti. Yeni kimlikle bağlanın.");
+                    return;
+                }
                 if (resp.StatusCode == HttpStatusCode.TooManyRequests)
                 {
-                    ErrorOccurred?.Invoke("Maksimum 5 izleyici sınırına ulaşıldı.");
-                    Disconnect(sendDisconnectCommand: false);
+                    FailSession(session, "Maksimum 5 izleyici sınırına ulaşıldı.");
                     return;
                 }
 
@@ -198,7 +220,9 @@ public sealed class LanStreamClient : IDisposable
                 {
                     consecutiveErrors++;
                     afterSeq = 0;
-                    ErrorOccurred?.Invoke($"Bağlantı bekleniyor: HTTP {(int)resp.StatusCode} ({endpoint})");
+                    endpoint = null;
+                    if (consecutiveErrors == 1)
+                        ErrorOccurred?.Invoke($"Bağlantı bekleniyor: HTTP {(int)resp.StatusCode}");
                     int errDelay = hadFrame && consecutiveErrors < 3 ? 200 : 500;
                     await Task.Delay(errDelay, ct).ConfigureAwait(false);
                     continue;
@@ -249,7 +273,8 @@ public sealed class LanStreamClient : IDisposable
                 string mode = TryGetHeaderString(resp, "X-Owl-Mode") ?? "hd";
 
                 string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
-                FrameReceived?.Invoke(new ViewerFrameEvent(dataUrl, afterSeq, battery, charging, tempC, flashOn, mode, fps));
+                if (!ct.IsCancellationRequested)
+                    FrameReceived?.Invoke(new ViewerFrameEvent(dataUrl, afterSeq, battery, charging, tempC, flashOn, mode, fps));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -259,8 +284,13 @@ public sealed class LanStreamClient : IDisposable
             {
                 consecutiveErrors++;
                 afterSeq = 0;
-                SendBestEffortWakePing(wakeHost);
-                ErrorOccurred?.Invoke($"Bağlantı bekleniyor: {ex.GetType().Name}: {ex.Message} ({endpoint})");
+                if (session.BroadcastId is null &&
+                    Uri.TryCreate($"http://{endpoint}", UriKind.Absolute, out Uri? uri))
+                    SendBestEffortWakePing(uri.Host);
+                else
+                    endpoint = null;
+                if (!ct.IsCancellationRequested && consecutiveErrors == 1)
+                    ErrorOccurred?.Invoke($"Bağlantı bekleniyor: {ex.Message}");
 
                 int delayMs = hadFrame && consecutiveErrors < 3 ? 200 : 500;
                 try { await Task.Delay(delayMs, ct).ConfigureAwait(false); } catch { break; }

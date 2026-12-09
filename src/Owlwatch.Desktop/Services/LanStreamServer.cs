@@ -1,16 +1,14 @@
-using System.Collections.Concurrent;
 using System.IO;
-using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Owlwatch.Desktop.Security;
 
 namespace Owlwatch.Desktop.Services;
 
-/// <summary>
-/// Kapalı Devre / LAN yayını için PIN korumalı yerel HTTP sunucusu (`/stream` MJPEG, `/frame` son JPEG, `/command`).
-/// Aynı anda en fazla <see cref="MaxConcurrentViewers"/> izleyici kabul eder.
-/// </summary>
 public sealed class LanStreamServer : IDisposable
 {
     public const int MaxConcurrentViewers = 5;
@@ -19,409 +17,331 @@ public sealed class LanStreamServer : IDisposable
 
     private readonly object _frameLock = new();
     private readonly object _viewerLock = new();
-    private readonly ConcurrentDictionary<string, long> _viewers = new(StringComparer.Ordinal);
-    private readonly List<TaskCompletionSource<bool>> _waiters = new();
+    private readonly Dictionary<string, long> _viewers = new(StringComparer.Ordinal);
 
-    private HttpListener? _listener;
+    private WebApplication? _server;
     private CancellationTokenSource? _cts;
     private string _pin = "";
+    private volatile string? _broadcastId;
     private byte[]? _latestJpeg;
     private long _seq;
     private bool _flashOn;
     private string _mode = "hd";
+    private TaskCompletionSource _nextFrame = NewFrameSignal();
 
-    public bool IsRunning => _listener?.IsListening == true;
+    public bool IsRunning => _server is not null;
     public int ListeningPort { get; private set; }
 
     public event Action<int, IReadOnlyList<string>>? ViewersChanged;
     public event Action<string, JsonElement>? CommandReceived;
 
-    public void Start(int port, string pin)
+    public void Start(int port, string pin, string? broadcastId = null)
     {
         Stop();
-        _pin = PinValidator.RequireValidPin(pin);
+        _pin = broadcastId is null ? PinValidator.RequireValidPin(pin) : LanBroadcastIdentity.RequirePassword(pin);
+        _broadcastId = broadcastId;
         ListeningPort = port;
         _seq = 0;
-        _latestJpeg = null;
-        lock (_viewerLock)
-        {
-            _viewers.Clear();
-        }
 
-        var listener = new HttpListener();
-        listener.Prefixes.Add($"http://+:{port}/");
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.ListenAnyIP(port);
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = 1024;
+        });
+        WebApplication server = builder.Build();
+        var cts = new CancellationTokenSource();
+        CancellationToken ct = cts.Token;
+        server.Run(context => HandleRequestAsync(context, ct));
         try
         {
-            listener.Start();
+            server.StartAsync(ct).GetAwaiter().GetResult();
         }
-        catch (HttpListenerException)
+        catch
         {
-            // Fallback to localhost binding if URLACL is not granted for wildcard '+'.
-            listener.Close();
-            listener = new HttpListener();
-            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            listener.Start();
+            cts.Dispose();
+            server.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            throw;
         }
 
-        _listener = listener;
-        _cts = new CancellationTokenSource();
-        CancellationToken ct = _cts.Token;
+        _server = server;
+        _cts = cts;
+        _ = ExpireViewersAsync(ct);
+    }
 
-        _ = Task.Run(() => AcceptLoopAsync(listener, ct), ct);
+    public void SetBroadcastId(string broadcastId)
+    {
+        _broadcastId = broadcastId;
     }
 
     public void PublishFrame(byte[] jpegBytes, bool flashOn = false, string mode = "hd")
     {
         if (jpegBytes.Length < 4 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8 || jpegBytes[2] != 0xFF)
-        {
             return;
-        }
 
-        List<TaskCompletionSource<bool>> toWake;
-        lock (_frameLock)
+        lock (_viewerLock)
         {
-            _latestJpeg = jpegBytes;
-            _seq++;
-            _flashOn = flashOn;
-            _mode = mode;
-            toWake = new List<TaskCompletionSource<bool>>(_waiters);
-            _waiters.Clear();
-        }
+            if (_broadcastId is not null && _viewers.Count == 0) return;
 
-        foreach (var tcs in toWake)
-        {
-            tcs.TrySetResult(true);
+            lock (_frameLock)
+            {
+                _latestJpeg = jpegBytes;
+                _seq++;
+                _flashOn = flashOn;
+                _mode = mode;
+                _nextFrame.TrySetResult();
+                _nextFrame = NewFrameSignal();
+            }
         }
     }
 
     public void Stop()
     {
-        try { _cts?.Cancel(); } catch { }
+        WebApplication? server = _server;
+        _server = null;
+        _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
-
-        try { _listener?.Stop(); } catch { }
-        try { _listener?.Close(); } catch { }
-        _listener = null;
-
-        lock (_frameLock)
+        if (server is not null)
         {
-            _latestJpeg = null;
-            foreach (var tcs in _waiters)
+            try
             {
-                tcs.TrySetResult(false);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                server.StopAsync(timeout.Token).GetAwaiter().GetResult();
             }
-            _waiters.Clear();
+            finally
+            {
+                server.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
         }
 
         lock (_viewerLock)
         {
             _viewers.Clear();
+            NotifyViewersLocked();
         }
-        NotifyViewers();
-    }
-
-    private async Task AcceptLoopAsync(HttpListener listener, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested && listener.IsListening)
+        lock (_frameLock)
         {
-            try
-            {
-                HttpListenerContext ctx = await listener.GetContextAsync().WaitAsync(ct).ConfigureAwait(false);
-                _ = Task.Run(() => HandleRequestAsync(ctx, ct), ct);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (ObjectDisposedException)
-            {
-                break;
-            }
-            catch
-            {
-                // Keep accepting on transient client drops.
-            }
+            _latestJpeg = null;
+            _nextFrame.TrySetResult();
+            _nextFrame = NewFrameSignal();
         }
     }
 
-    private async Task HandleRequestAsync(HttpListenerContext ctx, CancellationToken ct)
+    private async Task HandleRequestAsync(HttpContext ctx, CancellationToken serverToken)
     {
-        string? headerViewerId = ctx.Request.Headers["X-Owl-Viewer-Id"]?.Trim();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, serverToken);
+        CancellationToken ct = cancellation.Token;
+        string? headerViewerId = ctx.Request.Headers["X-Owl-Viewer-Id"].FirstOrDefault()?.Trim();
         string viewerKey = !string.IsNullOrWhiteSpace(headerViewerId)
             ? headerViewerId
-            : (ctx.Request.RemoteEndPoint?.Address.ToString() ?? "unknown");
+            : ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-        try
+        string? requestedId = ctx.Request.Headers[LanBroadcastIdentity.IdHeader].FirstOrDefault();
+        string? activeId = _broadcastId;
+        if (requestedId is not null && requestedId != activeId)
         {
-            string? providedPin = ctx.Request.Headers["X-Owl-Pin"] ?? ctx.Request.QueryString["pin"];
-            if (!PinValidator.VerifyConstantTime(_pin, providedPin))
+            ctx.Response.StatusCode = LanBroadcastIdentity.IdMismatch;
+            return;
+        }
+
+        string? providedPin = ctx.Request.Headers["X-Owl-Pin"].FirstOrDefault() ?? ctx.Request.Query["pin"].FirstOrDefault();
+        string encoded = ctx.Request.Headers[LanBroadcastIdentity.PasswordHeader].ToString();
+        bool authorized = requestedId is not null
+            ? LanBroadcastIdentity.VerifyPassword(_pin, LanBroadcastIdentity.DecodePassword(encoded))
+            : PinValidator.VerifyConstantTime(_pin, providedPin);
+        if (!authorized)
+        {
+            ctx.Response.StatusCode = 401;
+            return;
+        }
+
+        string path = ctx.Request.Path.Value ?? "/";
+        if (HttpMethods.IsGet(ctx.Request.Method) &&
+            (path.Equals("/frame", StringComparison.OrdinalIgnoreCase) || path.Equals("/stream", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!TryTrackViewer(viewerKey, ct))
             {
-                ctx.Response.StatusCode = 401;
-                byte[] err = Encoding.UTF8.GetBytes("{\"error\":\"invalid_pin\"}");
-                ctx.Response.ContentType = "application/json; charset=utf-8";
-                await ctx.Response.OutputStream.WriteAsync(err, ct).ConfigureAwait(false);
-                ctx.Response.Close();
+                ctx.Response.StatusCode = 429;
                 return;
             }
 
-            string path = ctx.Request.Url?.AbsolutePath ?? "/";
             if (path.Equals("/frame", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!TryTrackViewer(viewerKey))
-                {
-                    await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
-                    return;
-                }
                 await HandleFrameRequestAsync(ctx, ct).ConfigureAwait(false);
-            }
-            else if (path.Equals("/stream", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!TryTrackViewer(viewerKey))
-                {
-                    await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
-                    return;
-                }
-                await HandleMjpegStreamAsync(ctx, viewerKey, ct).ConfigureAwait(false);
-            }
-            else if (path.Equals("/command", StringComparison.OrdinalIgnoreCase) &&
-                     ctx.Request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            {
-                await HandleCommandRequestAsync(ctx, viewerKey, ct).ConfigureAwait(false);
-            }
             else
-            {
-                ctx.Response.StatusCode = 404;
-                ctx.Response.Close();
-            }
+                await HandleMjpegStreamAsync(ctx, viewerKey, ct).ConfigureAwait(false);
         }
-        catch
+        else if (HttpMethods.IsPost(ctx.Request.Method) && path.Equals("/command", StringComparison.OrdinalIgnoreCase))
         {
-            try { ctx.Response.Abort(); } catch { }
+            await HandleCommandRequestAsync(ctx, viewerKey, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            ctx.Response.StatusCode = 404;
         }
     }
 
-    private static async Task SendTooManyViewersAsync(HttpListenerContext ctx, CancellationToken ct)
+    private async Task HandleFrameRequestAsync(HttpContext ctx, CancellationToken ct)
     {
-        ctx.Response.StatusCode = 429;
-        byte[] payload = Encoding.UTF8.GetBytes($"{{\"error\":\"max_viewers_reached\",\"maxViewers\":{MaxConcurrentViewers}}}");
-        ctx.Response.ContentType = "application/json; charset=utf-8";
-        ctx.Response.ContentLength64 = payload.Length;
-        await ctx.Response.OutputStream.WriteAsync(payload, ct).ConfigureAwait(false);
-        ctx.Response.Close();
-    }
-
-    private async Task HandleFrameRequestAsync(HttpListenerContext ctx, CancellationToken ct)
-    {
-        long afterSeq = 0;
-        if (long.TryParse(ctx.Request.QueryString["afterSeq"], out long parsed))
-        {
-            afterSeq = parsed;
-        }
-
-        bool wait = string.Equals(ctx.Request.QueryString["wait"], "1", StringComparison.Ordinal);
-        (byte[]? frame, long seq, bool flash, string mode) = SnapshotFrame();
-
-        if ((frame is null || seq <= afterSeq) && wait)
-        {
-            await WaitForNextFrameAsync(2000, ct).ConfigureAwait(false);
-            (frame, seq, flash, mode) = SnapshotFrame();
-        }
-
-        if (frame is null || seq <= afterSeq)
+        long.TryParse(ctx.Request.Query["afterSeq"], out long afterSeq);
+        bool wait = ctx.Request.Query["wait"] == "1";
+        var (frame, seq, flash, mode) = await GetFrameAsync(afterSeq, wait, ct).ConfigureAwait(false);
+        if (frame is null || seq == afterSeq)
         {
             ctx.Response.StatusCode = 204;
-            ctx.Response.Close();
             return;
         }
 
-        ctx.Response.StatusCode = 200;
         ctx.Response.ContentType = "image/jpeg";
         ctx.Response.Headers["Cache-Control"] = "no-store";
-        ctx.Response.Headers["X-Owl-Seq"] = seq.ToString();
+        ctx.Response.Headers["X-Owl-Seq"] = seq.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ctx.Response.Headers["X-Owl-Flash"] = flash ? "1" : "0";
         ctx.Response.Headers["X-Owl-Mode"] = mode;
-        ctx.Response.ContentLength64 = frame.Length;
-        await ctx.Response.OutputStream.WriteAsync(frame, ct).ConfigureAwait(false);
-        ctx.Response.Close();
+        ctx.Response.ContentLength = frame.Length;
+        await ctx.Response.Body.WriteAsync(frame, ct).ConfigureAwait(false);
     }
 
-    private async Task HandleMjpegStreamAsync(HttpListenerContext ctx, string viewerKey, CancellationToken ct)
+    private async Task HandleMjpegStreamAsync(HttpContext ctx, string viewerKey, CancellationToken ct)
     {
         const string boundary = "owlwatchframe";
-        ctx.Response.StatusCode = 200;
         ctx.Response.ContentType = $"multipart/x-mixed-replace; boundary={boundary}";
         ctx.Response.Headers["Cache-Control"] = "no-store";
-
         long lastSentSeq = 0;
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && TryTrackViewer(viewerKey, ct))
             {
-                (byte[]? frame, long seq, _, _) = SnapshotFrame();
-                if (frame is null || seq <= lastSentSeq)
-                {
-                    await WaitForNextFrameAsync(2000, ct).ConfigureAwait(false);
-                    continue;
-                }
+                var (frame, seq, _, _) = await GetFrameAsync(lastSentSeq, wait: true, ct).ConfigureAwait(false);
+                if (frame is null || seq == lastSentSeq) continue;
 
                 lastSentSeq = seq;
-                TryTrackViewer(viewerKey);
                 byte[] header = Encoding.ASCII.GetBytes(
                     $"--{boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: {frame.Length}\r\n\r\n");
-                await ctx.Response.OutputStream.WriteAsync(header, ct).ConfigureAwait(false);
-                await ctx.Response.OutputStream.WriteAsync(frame, ct).ConfigureAwait(false);
-                await ctx.Response.OutputStream.WriteAsync(CrlfBytes, ct).ConfigureAwait(false);
-                await ctx.Response.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                await ctx.Response.Body.WriteAsync(header, ct).ConfigureAwait(false);
+                await ctx.Response.Body.WriteAsync(frame, ct).ConfigureAwait(false);
+                await ctx.Response.Body.WriteAsync(CrlfBytes, ct).ConfigureAwait(false);
+                await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
             }
         }
         finally
         {
-            RemoveViewer(viewerKey);
-            try { ctx.Response.Close(); } catch { }
+            if (!ct.IsCancellationRequested || ctx.RequestAborted.IsCancellationRequested)
+                RemoveViewer(viewerKey);
         }
     }
 
-    private async Task HandleCommandRequestAsync(HttpListenerContext ctx, string viewerKey, CancellationToken ct)
+    private async Task HandleCommandRequestAsync(HttpContext ctx, string viewerKey, CancellationToken ct)
     {
-        using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-        string body = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-        if (body.Length > 1024)
-        {
-            ctx.Response.StatusCode = 413;
-            ctx.Response.Close();
-            return;
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(body);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-            !doc.RootElement.TryGetProperty("type", out JsonElement typeProp))
-        {
-            ctx.Response.StatusCode = 400;
-            ctx.Response.Close();
-            return;
-        }
-
-        string cmdType = (typeProp.GetString() ?? "").Trim().ToLowerInvariant();
-        if (cmdType is not ("flash" or "disconnect" or "quality"))
-        {
-            ctx.Response.StatusCode = 400;
-            ctx.Response.Close();
-            return;
-        }
-
-        if (cmdType == "disconnect")
-        {
-            RemoveViewer(viewerKey);
-        }
-        else if (!TryTrackViewer(viewerKey))
-        {
-            await SendTooManyViewersAsync(ctx, ct).ConfigureAwait(false);
-            return;
-        }
-
-        CommandReceived?.Invoke(cmdType, doc.RootElement.Clone());
-        byte[] ok = Encoding.UTF8.GetBytes("{\"ok\":true}");
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentType = "application/json; charset=utf-8";
-        await ctx.Response.OutputStream.WriteAsync(ok, ct).ConfigureAwait(false);
-        ctx.Response.Close();
-    }
-
-    private (byte[]? Frame, long Seq, bool Flash, string Mode) SnapshotFrame()
-    {
-        lock (_frameLock)
-        {
-            return (_latestJpeg, _seq, _flashOn, _mode);
-        }
-    }
-
-    private async Task WaitForNextFrameAsync(int timeoutMs, CancellationToken ct)
-    {
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_frameLock)
-        {
-            _waiters.Add(tcs);
-        }
-
         try
         {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(timeoutMs);
-            await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Timeout or cancellation.
-        }
-        finally
-        {
-            lock (_frameLock)
+            using JsonDocument doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+            string? type = doc.RootElement.ValueKind == JsonValueKind.Object &&
+                           doc.RootElement.TryGetProperty("type", out JsonElement typeProp) &&
+                           typeProp.ValueKind == JsonValueKind.String
+                ? typeProp.GetString()?.Trim().ToLowerInvariant()
+                : null;
+
+            if (type == "disconnect")
             {
-                _waiters.Remove(tcs);
+                RemoveViewer(viewerKey);
+                if (_broadcastId is null) CommandReceived?.Invoke(type, doc.RootElement.Clone());
             }
+            else if (type is "flash" or "quality")
+            {
+                if (!TryTrackViewer(viewerKey, ct))
+                {
+                    ctx.Response.StatusCode = 429;
+                    return;
+                }
+                CommandReceived?.Invoke(type, doc.RootElement.Clone());
+            }
+            else
+            {
+                ctx.Response.StatusCode = 400;
+                return;
+            }
+            await ctx.Response.WriteAsJsonAsync(new { ok = true }, ct).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            ctx.Response.StatusCode = 400;
         }
     }
 
-    private bool TryTrackViewer(string viewerKey)
+    private async Task<(byte[]? Frame, long Seq, bool Flash, string Mode)> GetFrameAsync(
+        long afterSeq, bool wait, CancellationToken ct)
     {
-        bool changed = false;
+        Task newFrame;
+        lock (_frameLock)
+        {
+            if (!wait || (_latestJpeg is not null && _seq != afterSeq))
+                return (_latestJpeg, _seq, _flashOn, _mode);
+            newFrame = _nextFrame.Task;
+        }
+
+        try { await newFrame.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+
+        lock (_frameLock)
+            return (_latestJpeg, _seq, _flashOn, _mode);
+    }
+
+    private bool TryTrackViewer(string viewerKey, CancellationToken ct)
+    {
         lock (_viewerLock)
         {
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var kv in _viewers)
-            {
-                if (now - kv.Value > ViewerStaleMs)
-                {
-                    if (_viewers.TryRemove(kv.Key, out _))
-                    {
-                        changed = true;
-                    }
-                }
-            }
-
-            if (!_viewers.ContainsKey(viewerKey))
-            {
-                if (_viewers.Count >= MaxConcurrentViewers)
-                {
-                    if (changed)
-                    {
-                        NotifyViewers();
-                    }
-                    return false;
-                }
-                changed = true;
-            }
-
-            _viewers[viewerKey] = now;
+            if (ct.IsCancellationRequested) return false;
+            int previousCount = _viewers.Count;
+            if (!_viewers.ContainsKey(viewerKey) && previousCount == MaxConcurrentViewers) return false;
+            _viewers[viewerKey] = Environment.TickCount64;
+            if (_viewers.Count != previousCount) NotifyViewersLocked();
+            return true;
         }
+    }
 
-        if (changed)
+    private async Task ExpireViewersAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
         {
-            NotifyViewers();
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                lock (_viewerLock)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    long cutoff = Environment.TickCount64 - ViewerStaleMs;
+                    string[] expired = _viewers.Where(viewer => viewer.Value < cutoff).Select(viewer => viewer.Key).ToArray();
+                    foreach (string viewer in expired) _viewers.Remove(viewer);
+                    if (expired.Length > 0) NotifyViewersLocked();
+                }
+            }
         }
-        return true;
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private void RemoveViewer(string viewerKey)
     {
-        bool removed;
         lock (_viewerLock)
         {
-            removed = _viewers.TryRemove(viewerKey, out _);
-        }
-
-        if (removed)
-        {
-            NotifyViewers();
+            if (_viewers.Remove(viewerKey)) NotifyViewersLocked();
         }
     }
 
-    private void NotifyViewers()
+    private void NotifyViewersLocked()
     {
-        var list = _viewers.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
-        ViewersChanged?.Invoke(list.Count, list);
+        if (_viewers.Count == 0 && _broadcastId is not null)
+        {
+            lock (_frameLock) _latestJpeg = null;
+        }
+        ViewersChanged?.Invoke(_viewers.Count, _viewers.Keys.Order(StringComparer.Ordinal).ToArray());
     }
+
+    private static TaskCompletionSource NewFrameSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void Dispose() => Stop();
 }
